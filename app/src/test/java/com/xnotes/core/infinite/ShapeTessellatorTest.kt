@@ -20,6 +20,34 @@ import org.junit.Test
 
 class ShapeTessellatorTest {
 
+    @Test fun longTextUsesLinearStencilRenderingDuringRepeatedResizes() {
+        val label = ShapeLabel("Words with counters and holes. ".repeat(400),
+            TextStyle(Rgba(10, 20, 30), 18.0, FontFace.SANS), FakeTextMeasurer())
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt.ZERO, Pt(600.0, 800.0),
+            strokeRgba = Rgba(0, 0, 0, 0), strokeWidth = 0.0).also { it.label = label }
+        for (width in listOf(600.0, 900.0, 300.0, 700.0)) {
+            shape.end = Pt(width, 800.0)
+            val part = ShapeTessellator.labelPart(shape)!!
+            assertEquals(InkPass.EVEN_ODD, part.pass)
+            assertTrue(part.mesh.triangleCount > 0)
+        }
+    }
+
+
+    @Test fun paragraphStencilTrianglesStayWithinEachGlyph() {
+        val glyphs = (0 until 200).map { index ->
+            ShapePath.polyline(listOf(Pt(index * 100.0, 0.0), Pt(index * 100.0 + 10, 0.0),
+                Pt(index * 100.0 + 10, 10.0), Pt(index * 100.0, 10.0))).contours.single()
+        }
+        val part = ShapeTessellator.textPart(glyphs, Rgba(0, 0, 0)) { it }!!
+        assertEquals(InkPass.EVEN_ODD, part.pass)
+        val mesh = part.mesh
+        for (triangle in 0 until mesh.triangleCount) {
+            val xs = (0..2).map { mesh.positions[2 * mesh.indices[triangle * 3 + it]] }
+            assertTrue("avoid large overlapping triangles between letters", xs.max() - xs.min() <= 10.01)
+        }
+    }
+
     private fun shape(
         kind: ShapeKind,
         fill: Rgba? = null,

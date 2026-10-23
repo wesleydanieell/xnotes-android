@@ -31,6 +31,66 @@ import java.io.File
 
 class CanvasSelectionTest {
 
+    @Test fun textResizePreviewDoesNotRebuildGlyphsUntilRelease() {
+        var outlines = 0
+        val measurer = object : com.xnotes.core.pal.TextMeasurer by com.xnotes.core.FakeTextMeasurer() {
+            override fun outline(text: String, font: com.xnotes.core.pal.FontSpec, wrapWidth: Double,
+                                 flags: com.xnotes.core.pal.TextFlags): List<com.xnotes.core.vector.VectorContour> {
+                outlines++
+                return com.xnotes.core.FakeTextMeasurer().outline(text, font, wrapWidth, flags)
+            }
+        }
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt.ZERO, Pt(600.0, 400.0), Rgba(0, 0, 0, 0), 0.0)
+        shape.label = com.xnotes.core.model.ShapeLabel("Imported paragraph. ".repeat(300),
+            com.xnotes.core.model.TextStyle(Rgba(0, 0, 0), 18.0, com.xnotes.core.pal.FontFace.SANS), measurer)
+        assertTrue(shape.isTextOnly)
+        val original = shape.snapshotGeometry()
+        val doc = docOf(shape)
+        var changes = 0
+        doc.listener = object : InfiniteDocument.Listener {
+            override fun onItemChanged(item: CanvasItem) {
+                changes++
+                ItemMesher.mesh(item)
+            }
+        }
+        ItemMesher.mesh(shape)
+        val initialOutlines = outlines
+        val sel = CanvasSelection(doc)
+        sel.select(listOf(shape))
+        sel.beginTransform(rigid = true)
+        for (step in 1..100) {
+            assertNotNull(sel.previewResize(HandleId.BR, Pt(600.0 + step * 4, 500.0)))
+            assertEquals(original, shape.snapshotGeometry())
+        }
+        assertEquals(0, changes)
+        assertEquals(initialOutlines, outlines)
+        sel.resizeLive(HandleId.BR, Pt(1000.0, 500.0))
+        assertEquals(1, changes)
+        assertEquals(initialOutlines + 1, outlines)
+        assertEquals(18.0, shape.label!!.style.pointSize, 0.0)
+        val command = sel.buildCommand(movedOnly = false)!!
+        val resized = shape.snapshotGeometry()
+        command.undo()
+        assertEquals(original, shape.snapshotGeometry())
+        command.redo()
+        assertEquals(resized, shape.snapshotGeometry())
+    }
+
+    @Test fun cancelledTextResizeLeavesOriginalGeometryAndLettersUntouched() {
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt.ZERO, Pt(600.0, 400.0), Rgba(0, 0, 0, 0), 0.0)
+        val doc = docOf(shape)
+        val sel = CanvasSelection(doc)
+        sel.select(listOf(shape))
+        val original = shape.snapshotGeometry()
+        val originalBox = sel.box
+        sel.beginTransform()
+        sel.previewResize(HandleId.BR, Pt(1200.0, 900.0))
+        sel.previewBack()
+        assertEquals(original, shape.snapshotGeometry())
+        assertEquals(originalBox, sel.box)
+    }
+
+
     private fun box(x: Double, y: Double, w: Double = 40.0, h: Double = 30.0): ImageItem =
         ImageItem(ImageData(File("none"), 10, 10), Rect(x, y, w, h))
 

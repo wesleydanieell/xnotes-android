@@ -45,6 +45,7 @@ import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.PageLayers
+import com.xnotes.core.model.deepCopy
 import com.xnotes.core.model.deepCopyAll
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Labelled
@@ -127,7 +128,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         itemsIn = { rect -> document.itemsIn(rect) },
         onSelectionChanged = { publishOverlay() },
         onCommitSelection = { commitSelection(it) },
-        onLiftSelection = { items, at -> scene.setLift(items, at) },
+        onLiftSelection = { items, at -> publishSelectionLift(items, at) },
         devicePxPerDp = { devicePxPerDp },
         onMinimapPress = { vx, vy -> minimapTap(vx, vy) },
         onContextMenu = { vp, content, locked -> contextMenu = ContextMenuTarget(vp.x, vp.y, content, locked) },
@@ -261,6 +262,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             itemsRevision++
             // Drop any mesh job still running for it, so its result cannot file the record again.
             if (item is ImageItem) vectorMeshGen.remove(item)
+            if (item is ShapeItem) {
+                textMeshWorkers.remove(item)?.clear()
+                textMeshFrames.remove(item)
+            }
             scene.remove(item)
             if (item === AudioPlayback.session?.item) AudioPlayback.closeIfGone(this@InfiniteEditor)
         }
@@ -319,6 +324,20 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             if (!pushVectorImage(item)) scene.upsertImage(item, item.paintBounds())
             return
         }
+        if (item is ShapeItem) {
+            if (item.isTextOnly) {
+                if (item.labelHidden) {
+                    textMeshWorkers.remove(item)?.clear()
+                    textMeshFrames.remove(item)
+                    scene.remove(item)
+                    return
+                }
+                pushTextItem(item)
+                return
+            }
+            textMeshWorkers.remove(item)?.clear()
+            textMeshFrames.remove(item)
+        }
         val started = System.nanoTime()
         val meshed = ItemMesher.mesh(item)
         scene.lastTessellateMs = (System.nanoTime() - started) / 1_000_000.0
@@ -327,6 +346,71 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             return
         }
         scene.upsert(item, meshed.parts, meshed.bounds, committingWetStroke)
+    }
+
+    /**
+     * Preserve real font proportions during resize. Only the latest pending layout is meshed,
+     * off the input thread; completed layouts provide a continuous preview rather than a scaled
+     * image. Snapshots prevent the worker from reading geometry while the pointer changes it.
+     */
+    private fun pushTextItem(item: ShapeItem) {
+        val owner = document
+        val worker = textMeshWorkers.getOrPut(item) {
+            lateinit var queue: com.xnotes.core.util.ConflatedWork<ShapeItem>
+            queue = com.xnotes.core.util.ConflatedWork(decodeExecutor) { snapshot ->
+                try {
+                    val started = System.nanoTime()
+                    val meshed = ItemMesher.mesh(snapshot)
+                    val ms = (System.nanoTime() - started) / 1_000_000.0
+                    view.post {
+                        // Accept completed layouts in order even when a newer one is pending:
+                        // rejecting every intermediate result would starve the live preview.
+                        if (textMeshWorkers[item] !== queue || document !== owner || !owner.holds(item)) return@post
+                        scene.lastTessellateMs = ms
+                        textMeshFrames[item] = TextMeshFrame(snapshot.snapshotGeometry(), snapshot.label)
+                        if (meshed == null || meshed.isEmpty) scene.remove(item)
+                        else scene.upsert(item, meshed.parts, meshed.bounds)
+                        view.publish()
+                    }
+                } catch (error: Exception) {
+                    android.util.Log.w("InfiniteEditor", "Could not mesh imported text", error)
+                } catch (_: OutOfMemoryError) {
+                    view.post { outOfMemory = true }
+                }
+            }
+            queue
+        }
+        val snapshot = (item.deepCopy(textMeasurer) as ShapeItem).also { it.labelHidden = item.labelHidden }
+        worker.submit(snapshot)
+    }
+
+    /**
+     * End a gesture in one render batch. Clearing the shader's displacement before an async
+     * text mesh arrives reveals its old position for a frame. Invalidate outstanding previews
+     * first, then reuse the exact final mesh or build that last layout once before clearing lift.
+     */
+    private fun publishSelectionLift(items: List<CanvasItem>, at: com.xnotes.core.infinite.LiftTransform) {
+        val finishing = items.isEmpty() && at === com.xnotes.core.infinite.LiftTransform.NONE &&
+            interaction.mode in setOf(CanvasPointerMode.MOVE, CanvasPointerMode.RESIZE, CanvasPointerMode.ROTATE)
+        if (!finishing) {
+            scene.setLift(items, at)
+            return
+        }
+        scene.batch {
+            for (item in selection.items.filterIsInstance<ShapeItem>().filter { it.isTextOnly }) {
+                // Removing the queue also invalidates completion callbacks already posted to
+                // the main thread, so a pre-release layout cannot overwrite the final one.
+                textMeshWorkers.remove(item)?.clear()
+                val geometry = item.snapshotGeometry()
+                val previous = textMeshFrames[item]
+                if (previous != null && previous.geometry == geometry && previous.label === item.label) continue
+                val meshed = ItemMesher.mesh(item)
+                textMeshFrames[item] = TextMeshFrame(geometry, item.label)
+                if (meshed == null || meshed.isEmpty) scene.remove(item)
+                else scene.upsert(item, meshed.parts, meshed.bounds)
+            }
+            scene.setLift(items, at)
+        }
     }
 
     /**
@@ -390,11 +474,20 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** Which mesh job owns each vector image's record, so a stale one cannot overwrite a newer. */
     private val vectorMeshGen = java.util.concurrent.ConcurrentHashMap<ImageItem, Long>()
     private val vectorMeshSeq = java.util.concurrent.atomic.AtomicLong()
+    private val textMeshWorkers = java.util.IdentityHashMap<ShapeItem, com.xnotes.core.util.ConflatedWork<ShapeItem>>()
+    private class TextMeshFrame(
+        val geometry: com.xnotes.core.model.GeometrySnapshot,
+        val label: ShapeLabel?,
+    )
+    private val textMeshFrames = java.util.IdentityHashMap<ShapeItem, TextMeshFrame>()
 
     /** Re-tessellate the whole document, after a load or a wholesale list replacement. */
     private fun rebuildScene() {
         scene.reset()
         vectorMeshGen.clear()
+        textMeshWorkers.values.forEach { it.clear() }
+        textMeshWorkers.clear()
+        textMeshFrames.clear()
         scene.batch { for (item in document.items) pushItem(item) }
         scene.setOrder(document.items)
     }

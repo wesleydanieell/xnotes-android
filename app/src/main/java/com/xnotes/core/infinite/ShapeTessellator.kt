@@ -76,6 +76,10 @@ object ShapeTessellator {
         if (glyphs.isEmpty()) return null
         val rings = glyphs.map { c -> PathFlattener.flatten(c, GLYPH_FLATTEN).map(place) }.filter { it.size >= 3 }
         if (rings.isEmpty()) return null
+        // Paragraphs can contain tens of thousands of outline vertices. Ear clipping that
+        // entire path on every resize sample is quadratic and can block input for seconds.
+        // The stencil path is linear and preserves the glyphs and their counters.
+        if (rings.sumOf { it.size } > MAX_CLIPPED_VERTICES) return stencilPart(rings, color)
         Triangulator.triangulate(rings, FillRule.NONZERO)?.let { mesh ->
             val b = MeshBuilder(mesh.points.size, mesh.indices.size)
             into(b, mesh)
@@ -149,20 +153,10 @@ object ShapeTessellator {
         return stencilPart(rings, color)
     }
 
-    /** A fan from one point over every edge covers by parity, which is exact for any outline. */
+    /** A separate fan per contour keeps parity exact without triangles spanning distant glyphs. */
     private fun stencilPart(rings: List<List<Pt>>, color: Rgba): MeshPart? {
         val b = MeshBuilder(64, 96)
-        val pivot = b.vertex(rings[0][0].x, rings[0][0].y)
-        for (ring in rings) {
-            val first = b.vertex(ring[0].x, ring[0].y)
-            var prev = first
-            for (k in 1 until ring.size) {
-                val v = b.vertex(ring[k].x, ring[k].y)
-                b.triangle(pivot, prev, v)
-                prev = v
-            }
-            b.triangle(pivot, prev, first)
-        }
+        for (ring in rings) fan(b, ring)
         return if (b.isEmpty) null else MeshPart(b.build(), color, InkPass.EVEN_ODD)
     }
 

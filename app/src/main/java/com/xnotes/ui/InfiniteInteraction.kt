@@ -840,7 +840,8 @@ class InfiniteInteraction(
 
     /** False while a move or a handle drag is in flight, when the shader carries the ink and dots would lag. */
     val showsEditDots: Boolean
-        get() = mode != CanvasPointerMode.MOVE && mode != CanvasPointerMode.RESIZE && mode != CanvasPointerMode.ROTATE
+        get() = mode != CanvasPointerMode.MOVE && mode != CanvasPointerMode.RESIZE && mode != CanvasPointerMode.ROTATE &&
+            (selection()?.items?.singleOrNull() as? ShapeItem)?.isTextOnly != true
 
     /**
      * Whether [at] grabs the settled selection: its rotate grip, one of its handles, or its body.
@@ -858,7 +859,7 @@ class InfiniteInteraction(
         if (sel.hitHandle(at, tolerance, margin) != null) return true
         // A dot can sit outside the box: a knob out on a callout's tail, a thin line's middle.
         val reach = OverlayTessellator.DOT_TOUCH_PX / viewport.zoom
-        if ((sel.items.singleOrNull() as? ShapeItem)?.dotNear(at, reach) == true) return true
+        if ((sel.items.singleOrNull() as? ShapeItem)?.takeUnless { it.isTextOnly }?.dotNear(at, reach) == true) return true
         return sel.contains(at, margin)
     }
 
@@ -876,7 +877,7 @@ class InfiniteInteraction(
         val grip = sel.rotateGrip(OverlayTessellator.GRIP_ARM_PX / viewport.zoom, margin)
         if (grip != null && at.distanceTo(grip) <= tolerance) return true
         if (sel.hitHandle(at, tolerance, margin) != null) return true
-        return shape.dotNear(at, OverlayTessellator.DOT_TOUCH_PX / viewport.zoom) ||
+        return (!shape.isTextOnly && shape.dotNear(at, OverlayTessellator.DOT_TOUCH_PX / viewport.zoom)) ||
             shape.touches(at, InteractionController.OUTLINE_GRAB / viewport.zoom)
     }
 
@@ -1126,12 +1127,15 @@ class InfiniteInteraction(
      * transform, which is exactly what the shader does. A placed SVG does too, since it is drawn
      * from triangles rather than from a texture, and it has the most to gain: baking would re-mesh
      * the whole drawing on every pointer sample. A photo or a text box is rebuilt instead of mapped,
-     * so those keep the slow path and stay honest. A resize bakes the shapes alone, see [bakedInLift].
+     * so those keep the slow path and stay honest. A resize bakes outlined shapes alone,
+     * while text-only hosts reflow with asynchronously updated glyph meshes; see [bakedInLift].
      */
     private fun beginLiftedTransform(sel: CanvasSelection, at: Pt, resize: Boolean) {
         transformPointer = at
         liftedTransform = sel.items.all { it is Stroke || it is ShapeItem || isVectorImage(it) }
         if (!liftedTransform) return
+        // Text hosts reflow live without scaling letters. Their expensive glyph meshes are
+        // built asynchronously from conflated snapshots by InfiniteEditor.
         bakedInLift = if (resize) sel.items.filterTo(HashSet()) { it is ShapeItem } else emptySet()
         liftItems = if (bakedInLift.isEmpty()) sel.items else sel.items.filter { it !in bakedInLift }
         onLiftSelection(liftItems, LiftTransform.NONE)
@@ -1216,6 +1220,9 @@ class InfiniteInteraction(
      */
     private fun tryGrabDot(sel: CanvasSelection, at: Pt): Boolean {
         val shape = sel.items.singleOrNull() as? ShapeItem ?: return false
+        // A text block has resize handles; editing its invisible polygon's vertices would
+        // both deform the host and force an expensive live reflow of its entire paragraph.
+        if (shape.isTextOnly) return false
         val reach = OverlayTessellator.DOT_TOUCH_PX / viewport.zoom
         // Knobs first: one can sit right on a vertex, and the knob is the finer control.
         val knob = shape.knobDots().withIndex().minByOrNull { it.value.distanceTo(at) }?.takeIf { it.value.distanceTo(at) <= reach }

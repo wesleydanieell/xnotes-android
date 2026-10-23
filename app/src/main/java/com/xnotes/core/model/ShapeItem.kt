@@ -85,6 +85,10 @@ class ShapeItem(
     /** The typed label: centred in a closed kind's text rect and turning with it, or upright on an open kind's line; null for none. */
     override var label: ShapeLabel? = null
 
+    /** An editable text block with an invisible host, including hosts edited into free polygons. */
+    val isTextOnly: Boolean
+        get() = label != null && strokeRgba.a == 0 && (fillRgba?.a ?: 0) == 0 && !neon
+
     /** True while the label is being typed: the editor shows it, so the shape draws without. Never saved. */
     @Volatile
     override var labelHidden = false
