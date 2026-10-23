@@ -142,9 +142,12 @@ class CanvasSelection(private val doc: InfiniteDocument) {
      * Put every item back where the drag began and bake [transform] over it. Called per frame, so
      * the drag is always one transform of the original rather than a chain of small ones.
      */
-    fun applyLive(transform: Affine) {
+    fun applyLive(transform: Affine, fitText: Boolean = false) {
         for (i in items.indices) items[i].restoreGeometry(startSnapshots[i])
-        for (item in items) item.applyTransform(transform)
+        for (item in items) {
+            item.applyTransform(transform)
+            if (fitText && item is ShapeItem && transform != Affine.IDENTITY) item.fitTextHeight()
+        }
         follow.follow(transform)
         doc.itemsChanged(items)
         doc.itemsChanged(follow.items)
@@ -158,12 +161,14 @@ class CanvasSelection(private val doc: InfiniteDocument) {
             if (item !in only) continue
             item.restoreGeometry(startSnapshots[i])
             item.applyTransform(transform)
+            if (item is ShapeItem && transform != Affine.IDENTITY) item.fitTextHeight()
             changed.add(item)
         }
         // The rest the renderer is scaling, so connectors glued to them follow where they are drawn.
         follow.follow(transform) { if (it in only) null else transform }
         doc.itemsChanged(changed)
         doc.itemsChanged(follow.items)
+        if ((items.singleOrNull() as? ShapeItem)?.isTextOnly == true) box = boxOf(items)
     }
 
     /**
@@ -219,9 +224,9 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         val from = startBox ?: return
         val result = ResizeMath.obbResize(from, handle, pointer, margin)
         box = result.obb
-        applyLive(result.transform)
+        applyLive(result.transform, fitText = true)
         // A pill stops at its smallest by itself, so its box is read back from it.
-        if (items.all { it is AudioItem }) box = boxOf(items)
+        if (items.all { it is AudioItem } || (items.singleOrNull() as? ShapeItem)?.isTextOnly == true) box = boxOf(items)
     }
 
     /**

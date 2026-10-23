@@ -58,7 +58,7 @@ object ShapeTessellator {
      */
     fun labelPart(shape: ShapeItem): MeshPart? {
         if (shape.labelHidden) return null
-        return glyphPart(shape.label ?: return null, shape.labelRect() ?: return null, shape::toPage)
+        return glyphPart(shape.label ?: return null, shape.labelRect() ?: return null, shape.labelFlags, shape::toPage)
     }
 
     /** A connector's label as filled glyphs, upright where it sits on the line; null without one or while typed. */
@@ -68,8 +68,9 @@ object ShapeTessellator {
     }
 
     /** [l]'s glyphs set in [frame] and moved onto the page by [toPage], in the label's colour. */
-    private fun glyphPart(l: ShapeLabel, frame: Rect, toPage: (Pt) -> Pt): MeshPart? =
-        textPart(l.outline(frame.w), l.style.rgba) { toPage(Pt(frame.left + it.x, frame.top + it.y)) }
+    private fun glyphPart(l: ShapeLabel, frame: Rect, flags: com.xnotes.core.pal.TextFlags = ShapeLabel.FLAGS,
+                          toPage: (Pt) -> Pt): MeshPart? =
+        textPart(l.outline(frame.w, flags), l.style.rgba) { toPage(Pt(frame.left + it.x, frame.top + it.y)) }
 
     /** Glyph outlines as filled triangles in [color], each point put in place by [place]; null for none. */
     fun textPart(glyphs: List<VectorContour>, color: Rgba, place: (Pt) -> Pt): MeshPart? {

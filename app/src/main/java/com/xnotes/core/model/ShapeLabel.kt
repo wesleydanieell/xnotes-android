@@ -28,26 +28,26 @@ class ShapeLabel(val text: String, val style: TextStyle, val measurer: TextMeasu
     @Volatile
     private var measured: Measured? = null
 
-    private class Measured(val width: Double, val height: Double)
+    private class Measured(val width: Double, val flags: TextFlags, val height: Double)
 
     /** How tall the text sets wrapped at [width]; the last answer is kept, since every repaint asks. */
-    fun height(width: Double): Double {
-        measured?.let { if (it.width == width) return it.height }
-        val h = measurer.measure(text.ifEmpty { " " }, font, width, FLAGS).h
-        measured = Measured(width, h)
+    fun height(width: Double, flags: TextFlags = FLAGS): Double {
+        measured?.let { if (it.width == width && it.flags == flags) return it.height }
+        val h = measurer.measure(text.ifEmpty { " " }, font, width, flags).h
+        measured = Measured(width, flags, h)
         return h
     }
 
     @Volatile
     private var outlined: Outlined? = null
 
-    private class Outlined(val width: Double, val contours: List<VectorContour>)
+    private class Outlined(val width: Double, val flags: TextFlags, val contours: List<VectorContour>)
 
     /** The text as glyph outlines wrapped at [width], from its block's top-left; the last answer is kept. */
-    fun outline(width: Double): List<VectorContour> {
-        outlined?.let { if (it.width == width) return it.contours }
-        val c = measurer.outline(text, font, width, FLAGS)
-        outlined = Outlined(width, c)
+    fun outline(width: Double, flags: TextFlags = FLAGS): List<VectorContour> {
+        outlined?.let { if (it.width == width && it.flags == flags) return it.contours }
+        val c = measurer.outline(text, font, width, flags)
+        outlined = Outlined(width, flags, c)
         return c
     }
 
@@ -66,8 +66,8 @@ class ShapeLabel(val text: String, val style: TextStyle, val measurer: TextMeasu
      * What a canvas keeps of it: the letters as a filled [ShapeKind.GLYPHS] shape exactly where they
      * were, turned by [turn]. Null when the host cannot outline text.
      */
-    fun asGlyphs(frame: Rect, toPage: (Pt) -> Pt, turn: Double): ShapeItem? {
-        val glyphs = outline(frame.w)
+    fun asGlyphs(frame: Rect, toPage: (Pt) -> Pt, turn: Double, flags: TextFlags = FLAGS): ShapeItem? {
+        val glyphs = outline(frame.w, flags)
         if (glyphs.isEmpty()) return null
         val local = FreePath.map(glyphs) { Pt(frame.left + it.x, frame.top + it.y) }
         val lb = FreePath.bounds(local) ?: return null

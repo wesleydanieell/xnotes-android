@@ -89,6 +89,24 @@ class ShapeItem(
     val isTextOnly: Boolean
         get() = label != null && strokeRgba.a == 0 && (fillRgba?.a ?: 0) == 0 && !neon
 
+    /** Text blocks align to the top-left; diagram labels remain centred. */
+    val labelFlags get() = if (isTextOnly) TextItem.FLAGS else ShapeLabel.FLAGS
+
+    /** Small fixed padding, independent of the box height and paragraph length. */
+    val textPadding get() = 4.0
+
+    /** Fit the text host to its wrapped lines, keeping its turned top-left corner fixed. */
+    fun fitTextHeight() {
+        if (!isTextOnly) return
+        val b = box
+        val width = max(b.w, label!!.lineHeight * 4 + 2 * textPadding)
+        val height = label!!.height(width - 2 * textPadding, labelFlags) + 2 * textPadding
+        val anchor = toPage(b.topLeft)
+        val centre = Pt(anchor.x + cos(rotation) * width / 2 - sin(rotation) * height / 2,
+            anchor.y + sin(rotation) * width / 2 + cos(rotation) * height / 2)
+        setFrame(centre, width, height, rotation)
+    }
+
     /** True while the label is being typed: the editor shows it, so the shape draws without. Never saved. */
     @Volatile
     override var labelHidden = false
@@ -218,7 +236,7 @@ class ShapeItem(
         val c = toPage(rect.center)
         val placed = Rect(c.x - rect.w / 2.0, c.y - rect.h / 2.0, rect.w, rect.h)
         if (r.writesText) r.beginMark(Mark.TextBox(Rect.bounding(labelCorners())))
-        r.drawTextTurned(l.text, placed, l.font, l.style.rgba, ShapeLabel.FLAGS, rotation)
+        r.drawTextTurned(l.text, placed, l.font, l.style.rgba, labelFlags, rotation)
         if (r.writesText) r.endMark()
     }
 
@@ -233,6 +251,11 @@ class ShapeItem(
     override fun labelFrame(): Rect? = label?.let(::frameOf)
 
     private fun frameOf(l: ShapeLabel): Rect {
+        if (isTextOnly) {
+            val b = box
+            val w = (b.w - 2 * textPadding).coerceAtLeast(1.0)
+            return Rect(b.left + textPadding, b.top + textPadding, w, l.height(w, labelFlags))
+        }
         // An open shape's label sits on its line, as wide as its longest line, as a connector's does.
         if (shape.isOpen) {
             labelLine()?.let { line ->
@@ -286,7 +309,7 @@ class ShapeItem(
      * filled [ShapeKind.GLYPHS] shape exactly where they were, turned with it. Null without a label,
      * or when the host cannot outline text.
      */
-    fun labelAsGlyphs(): ShapeItem? = labelRect()?.let { r -> label?.asGlyphs(r, ::toPage, rotation) }
+    fun labelAsGlyphs(): ShapeItem? = labelRect()?.let { r -> label?.asGlyphs(r, ::toPage, rotation, labelFlags) }
 
     /** The label's four corners on the page, turned with the shape; empty without a label. */
     fun labelCorners(): List<Pt> {
