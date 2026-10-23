@@ -2,6 +2,10 @@ package com.xnotes.platform
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Path
 import android.os.Bundle
 import android.os.SystemClock
@@ -22,7 +26,8 @@ class GlyphOutlineBenchmark : Instrumentation() {
             validatePaths()
             val text = ("O texto deve continuar nítido, com acentuação e linhas bem distribuídas. " +
                 "Redimensionar a caixa não deve reconstruir cada curva das letras. ").repeat(15)
-            val paint = AndroidText.textPaint(FontSpec(18.0, FontFace.SANS))
+            val font = FontSpec(18.0, FontFace.SANS)
+            val paint = AndroidText.textPaint(font)
             val widths = listOf(300, 450, 600, 750, 500, 650, 350, 550)
             fun run(sampled: Boolean): Pair<Double, Int> {
                 var vertices = 0
@@ -50,7 +55,37 @@ class GlyphOutlineBenchmark : Instrumentation() {
             run(false); run(true)
             val fast = (1..3).map { run(false).first }.sorted()[1]
             val legacy = (1..3).map { run(true).first }.sorted()[1]
-            result.putString("stream", "curve_checks=passed; chars=${text.length}; layouts=${widths.size}; native_ms=$fast; sampled_ms=$legacy; speedup=${legacy / fast}\n")
+            val measurer = AndroidTextMeasurer()
+            fun cachedVector(): Double {
+                val started = SystemClock.elapsedRealtimeNanos()
+                for (width in widths) {
+                    val height = measurer.measure(text, font, width.toDouble()).h
+                    check(height > 0)
+                    val runs = measurer.outlineRuns(text, font, width.toDouble(), TextFlags())
+                    val part = ShapeTessellator.textRunsPart(runs, Rgba(0, 0, 0))
+                    check(part != null && part.mesh.triangleCount > 0)
+                }
+                return (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0 / widths.size
+            }
+            // A software bitmap is a CPU-only prototype, not the production GL surface.
+            // Allocate outside the timed section; include layout and actual native painting.
+            val bitmap = Bitmap.createBitmap(widths.max(),
+                widths.maxOf { AndroidText.layout(text, it, paint, TextFlags()).height }, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            fun nativeBitmap(): Double {
+                val started = SystemClock.elapsedRealtimeNanos()
+                for (width in widths) {
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                    AndroidText.layout(text, width, paint, TextFlags()).draw(canvas)
+                }
+                return (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0 / widths.size
+            }
+            val cachedCold = cachedVector()
+            nativeBitmap()
+            val cachedWarm = (1..3).map { cachedVector() }.sorted()[1]
+            val bitmapNative = (1..3).map { nativeBitmap() }.sorted()[1]
+            bitmap.recycle()
+            result.putString("stream", "curve_checks=passed; chars=${text.length}; layouts=${widths.size}; native_ms=$fast; sampled_ms=$legacy; speedup=${legacy / fast}; cached_cold_ms=$cachedCold; cached_warm_ms=$cachedWarm; native_bitmap_ms=$bitmapNative\n")
             finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
             result.putString("stream", android.util.Log.getStackTraceString(error))
