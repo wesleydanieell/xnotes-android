@@ -32,6 +32,9 @@ interface TextMeasurer {
      */
     fun advances(text: String, font: FontSpec): DoubleArray
 
+    /** Optional reusable shaped runs. Null keeps the existing whole-outline rendering path. */
+    fun outlineRuns(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags = TextFlags()): List<TextOutlineRun>? = null
+
     /**
      * [text] laid out as [measure] lays it out, as closed glyph outlines from the block's top-left:
      * how the infinite canvas, which draws only triangles, sets a shape's label. Empty when the

@@ -6,6 +6,7 @@ import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.TextFlags
 import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.core.pal.TextOutlineRun
 import com.xnotes.core.shapes.FreePath
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.vector.VectorContour
@@ -49,6 +50,16 @@ class ShapeLabel(val text: String, val style: TextStyle, val measurer: TextMeasu
         val c = measurer.outline(text, font, width, flags)
         outlined = Outlined(width, flags, c)
         return c
+    }
+
+    @Volatile private var runs: Runs? = null
+    private class Runs(val width: Double, val flags: TextFlags, val value: List<TextOutlineRun>?)
+
+    fun outlineRuns(width: Double, flags: TextFlags = FLAGS): List<TextOutlineRun>? {
+        runs?.let { if (it.width == width && it.flags == flags) return it.value }
+        val value = measurer.outlineRuns(text, font, width, flags)
+        runs = Runs(width, flags, value)
+        return value
     }
 
     /**

@@ -2,6 +2,7 @@ package com.xnotes.core.infinite
 
 import com.xnotes.core.vector.VectorContour
 
+import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.ConnectorItem
@@ -58,19 +59,73 @@ object ShapeTessellator {
      */
     fun labelPart(shape: ShapeItem): MeshPart? {
         if (shape.labelHidden) return null
-        return glyphPart(shape.label ?: return null, shape.labelRect() ?: return null, shape.labelFlags, shape::toPage)
+        val frame = shape.labelRect() ?: return null
+        val transform = Affine.rotateAbout(shape.box.center, shape.rotation).compose(Affine.translateBy(frame.left, frame.top))
+        return glyphPart(shape.label ?: return null, frame, shape.labelFlags, transform)
     }
 
     /** A connector's label as filled glyphs, upright where it sits on the line; null without one or while typed. */
     fun labelPart(connector: ConnectorItem): MeshPart? {
         if (connector.labelHidden) return null
-        return glyphPart(connector.label ?: return null, connector.labelRect() ?: return null) { it }
+        val frame = connector.labelRect() ?: return null
+        return glyphPart(connector.label ?: return null, frame, ShapeLabel.FLAGS, Affine.translateBy(frame.left, frame.top))
     }
 
-    /** [l]'s glyphs set in [frame] and moved onto the page by [toPage], in the label's colour. */
+    // Separate bounded caches retain local line geometry and fully positioned blocks.
+    private val textGeometry = TextGeometryCache()
+    private data class TextRunsKey(val runs: List<com.xnotes.core.pal.TextOutlineRun>, val transform: Affine)
+    private val textBlocks = LinkedHashMap<TextRunsKey, MeshData>(16, 0.75f, true)
+    private var textBlockVertices = 0
+
     private fun glyphPart(l: ShapeLabel, frame: Rect, flags: com.xnotes.core.pal.TextFlags = ShapeLabel.FLAGS,
-                          toPage: (Pt) -> Pt): MeshPart? =
-        textPart(l.outline(frame.w, flags), l.style.rgba) { toPage(Pt(frame.left + it.x, frame.top + it.y)) }
+                          transform: Affine): MeshPart? {
+        val runs = l.outlineRuns(frame.w, flags)
+        if (runs != null) return textRunsPart(runs, l.style.rgba, transform)
+        return textPart(l.outline(frame.w, flags), l.style.rgba, transform::apply)
+    }
+
+    /** Reposition cached line meshes; unchanged line breaks never rebuild glyph curves or fans. */
+    fun textRunsPart(runs: List<com.xnotes.core.pal.TextOutlineRun>, color: Rgba,
+                     transform: Affine = Affine.IDENTITY): MeshPart? {
+        val key = TextRunsKey(runs.toList(), transform)
+        synchronized(textBlocks) {
+            textBlocks[key]?.let { return MeshPart(it, color, InkPass.EVEN_ODD) }
+        }
+        val meshes = runs.mapNotNull { run ->
+            textGeometry.get(run.outline) {
+                val rings = run.outline.contours.map { PathFlattener.flatten(it, GLYPH_FLATTEN) }.filter { it.size >= 3 }
+                if (rings.isEmpty()) null else stencilPart(rings, color)?.mesh
+            }?.let { run.origin to it }
+        }
+        val totalVertices = meshes.sumOf { it.second.vertexCount }
+        val totalIndices = meshes.sumOf { it.second.indices.size }
+        if (totalIndices == 0) return null
+        val positions = DoubleArray(totalVertices * 2)
+        val indices = IntArray(totalIndices)
+        var vertex = 0
+        var index = 0
+        for ((origin, mesh) in meshes) {
+            for (v in 0 until mesh.vertexCount) {
+                val x = mesh.positions[2 * v] + origin.x
+                val y = mesh.positions[2 * v + 1] + origin.y
+                positions[2 * (vertex + v)] = transform.a * x + transform.c * y + transform.e
+                positions[2 * (vertex + v) + 1] = transform.b * x + transform.d * y + transform.f
+            }
+            for (i in mesh.indices) indices[index++] = vertex + i
+            vertex += mesh.vertexCount
+        }
+        val mesh = MeshData(positions, DoubleArray(positions.size), indices)
+        if (mesh.vertexCount <= 64_000) synchronized(textBlocks) {
+            textBlocks.put(key, mesh)?.let { textBlockVertices -= it.vertexCount }
+            textBlockVertices += mesh.vertexCount
+            val iterator = textBlocks.entries.iterator()
+            while (textBlockVertices > 64_000 || textBlocks.size > 16) {
+                textBlockVertices -= iterator.next().value.vertexCount
+                iterator.remove()
+            }
+        }
+        return MeshPart(mesh, color, InkPass.EVEN_ODD)
+    }
 
     /** Glyph outlines as filled triangles in [color], each point put in place by [place]; null for none. */
     fun textPart(glyphs: List<VectorContour>, color: Rgba, place: (Pt) -> Pt): MeshPart? {
