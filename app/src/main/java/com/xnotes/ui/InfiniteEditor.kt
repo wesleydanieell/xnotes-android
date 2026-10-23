@@ -247,6 +247,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         }
     }
 
+    /** Interactive text must not wait behind photo decoding or run at background-image priority. */
+    private val textExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "xnotes-canvas-text").apply { isDaemon = true }
+    }
+
     /** Where inserted images are written; supplied by the host so both editors share one dir. */
     var imageDir: java.io.File? = null
 
@@ -266,8 +271,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             // Drop any mesh job still running for it, so its result cannot file the record again.
             if (item is ImageItem) vectorMeshGen.remove(item)
             if (item is ShapeItem) {
-                textMeshWorkers.remove(item)?.clear()
-                textMeshFrames.remove(item)
+                textMeshWorkers.remove(item)?.queue?.clear()
             }
             scene.remove(item)
             if (item === AudioPlayback.session?.item) AudioPlayback.closeIfGone(this@InfiniteEditor)
@@ -330,16 +334,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         if (item is ShapeItem) {
             if (item.isTextOnly) {
                 if (item.labelHidden) {
-                    textMeshWorkers.remove(item)?.clear()
-                    textMeshFrames.remove(item)
+                    textMeshWorkers.remove(item)?.queue?.clear()
                     scene.remove(item)
                     return
                 }
                 pushTextItem(item)
                 return
             }
-            textMeshWorkers.remove(item)?.clear()
-            textMeshFrames.remove(item)
+            textMeshWorkers.remove(item)?.queue?.clear()
         }
         val started = System.nanoTime()
         val meshed = ItemMesher.mesh(item)
@@ -358,62 +360,45 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
      */
     private fun pushTextItem(item: ShapeItem) {
         val owner = document
-        val worker = textMeshWorkers.getOrPut(item) {
-            lateinit var queue: com.xnotes.core.util.ConflatedWork<ShapeItem>
-            queue = com.xnotes.core.util.ConflatedWork(decodeExecutor) { snapshot ->
+        val state = textMeshWorkers.getOrPut(item) {
+            val state = TextMeshState()
+            state.queue = com.xnotes.core.util.ConflatedWork(textExecutor) { job ->
                 try {
                     val started = System.nanoTime()
-                    val meshed = ItemMesher.mesh(snapshot)
+                    val meshed = ItemMesher.mesh(job.snapshot)
                     val ms = (System.nanoTime() - started) / 1_000_000.0
                     view.post {
-                        // Accept completed layouts in order even when a newer one is pending:
-                        // rejecting every intermediate result would starve the live preview.
-                        if (textMeshWorkers[item] !== queue || document !== owner || !owner.holds(item)) return@post
+                        if (textMeshWorkers[item] !== state || document !== owner || !owner.holds(item)) return@post
+                        if (!state.revisions.accept(job.revision)) return@post
                         scene.lastTessellateMs = ms
-                        textMeshFrames[item] = TextMeshFrame(snapshot.snapshotGeometry(), snapshot.label)
                         if (meshed == null || meshed.isEmpty) scene.remove(item)
                         else scene.upsert(item, meshed.parts, meshed.bounds)
                         view.publish()
                     }
                 } catch (error: Exception) {
-                    android.util.Log.w("InfiniteEditor", "Could not mesh imported text", error)
+                    android.util.Log.w("InfiniteEditor", "Could not mesh canvas text", error)
                 } catch (_: OutOfMemoryError) {
                     view.post { outOfMemory = true }
                 }
             }
-            queue
+            state
+        }
+        val revision = state.revisions.request()
+        if (interaction.mode !in setOf(CanvasPointerMode.MOVE, CanvasPointerMode.RESIZE, CanvasPointerMode.ROTATE)) {
+            state.revisions.settle()
         }
         val snapshot = (item.deepCopy(textMeasurer) as ShapeItem).also { it.labelHidden = item.labelHidden }
-        worker.submit(snapshot)
+        state.queue.submit(TextMeshJob(snapshot, revision))
     }
 
-    /**
-     * End a gesture in one render batch. Clearing the shader's displacement before an async
-     * text mesh arrives reveals its old position for a frame. Invalidate outstanding previews
-     * first, then reuse the exact final mesh or build that last layout once before clearing lift.
-     */
+    /** Keep the last valid text preview until its final revision is ready, without input-thread meshing. */
     private fun publishSelectionLift(items: List<CanvasItem>, at: com.xnotes.core.infinite.LiftTransform) {
-        val finishing = items.isEmpty() && at === com.xnotes.core.infinite.LiftTransform.NONE &&
-            interaction.mode in setOf(CanvasPointerMode.MOVE, CanvasPointerMode.RESIZE, CanvasPointerMode.ROTATE)
-        if (!finishing) {
-            scene.setLift(items, at)
-            return
+        if (items.isEmpty() && at === com.xnotes.core.infinite.LiftTransform.NONE) {
+            for (item in selection.items.filterIsInstance<ShapeItem>()) textMeshWorkers[item]?.revisions?.settle()
         }
-        scene.batch {
-            for (item in selection.items.filterIsInstance<ShapeItem>().filter { it.isTextOnly }) {
-                // Removing the queue also invalidates completion callbacks already posted to
-                // the main thread, so a pre-release layout cannot overwrite the final one.
-                textMeshWorkers.remove(item)?.clear()
-                val geometry = item.snapshotGeometry()
-                val previous = textMeshFrames[item]
-                if (previous != null && previous.geometry == geometry && previous.label === item.label) continue
-                val meshed = ItemMesher.mesh(item)
-                textMeshFrames[item] = TextMeshFrame(geometry, item.label)
-                if (meshed == null || meshed.isEmpty) scene.remove(item)
-                else scene.upsert(item, meshed.parts, meshed.bounds)
-            }
-            scene.setLift(items, at)
-        }
+        // Text is reflowed in the model and never displaced by the shader, so ending a lift
+        // cannot reveal an old text position. The final result replaces the retained preview.
+        scene.setLift(items, at)
     }
 
     /**
@@ -477,20 +462,19 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** Which mesh job owns each vector image's record, so a stale one cannot overwrite a newer. */
     private val vectorMeshGen = java.util.concurrent.ConcurrentHashMap<ImageItem, Long>()
     private val vectorMeshSeq = java.util.concurrent.atomic.AtomicLong()
-    private val textMeshWorkers = java.util.IdentityHashMap<ShapeItem, com.xnotes.core.util.ConflatedWork<ShapeItem>>()
-    private class TextMeshFrame(
-        val geometry: com.xnotes.core.model.GeometrySnapshot,
-        val label: ShapeLabel?,
-    )
-    private val textMeshFrames = java.util.IdentityHashMap<ShapeItem, TextMeshFrame>()
+    private class TextMeshJob(val snapshot: ShapeItem, val revision: Long)
+    private class TextMeshState {
+        val revisions = com.xnotes.core.util.RenderRevision()
+        lateinit var queue: com.xnotes.core.util.ConflatedWork<TextMeshJob>
+    }
+    private val textMeshWorkers = java.util.IdentityHashMap<ShapeItem, TextMeshState>()
 
     /** Re-tessellate the whole document, after a load or a wholesale list replacement. */
     private fun rebuildScene() {
         scene.reset()
         vectorMeshGen.clear()
-        textMeshWorkers.values.forEach { it.clear() }
+        textMeshWorkers.values.forEach { it.queue.clear() }
         textMeshWorkers.clear()
-        textMeshFrames.clear()
         scene.batch { for (item in document.items) pushItem(item) }
         scene.setOrder(document.items)
     }

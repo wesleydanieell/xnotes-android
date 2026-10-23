@@ -227,6 +227,29 @@ class InfiniteInteraction(
     // How far outside the box a resize's handle sat, which the box edge keeps behind the pointer.
     private var transformMargin = 0.0
 
+    private var pendingResize: Pt? = null
+    private var resizeFramePosted = false
+    private val resizeFrame = Choreographer.FrameCallback {
+        resizeFramePosted = false
+        val at = pendingResize
+        pendingResize = null
+        if (at != null && mode == CanvasPointerMode.RESIZE) extendResize(at.x, at.y)
+    }
+
+    private fun queueResize(x: Double, y: Double) {
+        pendingResize = Pt(x, y)
+        if (!resizeFramePosted) {
+            resizeFramePosted = true
+            choreographer.postFrameCallback(resizeFrame)
+        }
+    }
+
+    private fun cancelResizeFrame() {
+        if (resizeFramePosted) choreographer.removeFrameCallback(resizeFrame)
+        resizeFramePosted = false
+        pendingResize = null
+    }
+
     // A point drag on a lone shape: what it grabbed, the shape as it was before (for a tap that
     // changes nothing) and as the drag measures from (free, split if it began on an edge dot).
     private var vertexShape: ShapeItem? = null
@@ -396,6 +419,7 @@ class InfiniteInteraction(
 
     /** Drop any in-flight gesture and stop a glide, so a document swap cannot bleed into the next. */
     fun resetGestureState() {
+        cancelResizeFrame()
         stopFling()
         cancelLongPress()
         longPressPrevTool = null
@@ -606,7 +630,7 @@ class InfiniteInteraction(
             CanvasPointerMode.BAND -> extendBand(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.LASSO -> extendLasso(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.MOVE -> extendMove(e.getX(0).toDouble(), e.getY(0).toDouble())
-            CanvasPointerMode.RESIZE -> extendResize(e.getX(0).toDouble(), e.getY(0).toDouble())
+            CanvasPointerMode.RESIZE -> queueResize(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.ROTATE -> extendRotate(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.VERTEX -> extendVertex(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.POLYGON -> showPolygonDraft(viewport.viewportToContent(Pt(e.getX(0).toDouble(), e.getY(0).toDouble())))
@@ -654,7 +678,13 @@ class InfiniteInteraction(
             CanvasPointerMode.BAND -> endBand()
             CanvasPointerMode.LASSO -> endLasso()
             CanvasPointerMode.MOVE -> endMove()
-            CanvasPointerMode.RESIZE, CanvasPointerMode.ROTATE -> endTransform()
+            CanvasPointerMode.RESIZE -> {
+                cancelResizeFrame()
+                val idx = e.findPointerIndex(drawingPointerId).coerceAtLeast(0)
+                extendResize(e.getX(idx).toDouble(), e.getY(idx).toDouble())
+                endTransform()
+            }
+            CanvasPointerMode.ROTATE -> endTransform()
             CanvasPointerMode.VERTEX -> endVertex(e.eventTime)
             CanvasPointerMode.JOINT -> endJoint(e.eventTime)
             CanvasPointerMode.SLIDE -> endSlide()
@@ -672,6 +702,7 @@ class InfiniteInteraction(
     }
 
     private fun abortGesture() {
+        cancelResizeFrame()
         cancelLongPress()
         if (mode == CanvasPointerMode.DRAW) abandonStroke()
         if (mode == CanvasPointerMode.ERASE) endErase()
@@ -680,6 +711,10 @@ class InfiniteInteraction(
         // A cancelled drag never happened: the model was never touched, so putting the box back and
         // dropping the lift is the whole undo.
         if (mode == CanvasPointerMode.MOVE) {
+            selection()?.let { sel ->
+                val text = sel.items.filterIsInstance<ShapeItem>().filterTo(HashSet()) { it.isTextOnly }
+                if (text.isNotEmpty()) sel.applyLiveTo(text, Affine.IDENTITY, fitText = false)
+            }
             selection()?.previewMove(0.0, 0.0)
             selection()?.unfollow()
             onLiftSelection(emptyList(), LiftTransform.NONE)
@@ -1025,7 +1060,8 @@ class InfiniteInteraction(
     }
 
     /** What a move hands the renderer to offset: everything that moves whole, not what bends to stay joined. */
-    private fun liftedOf(sel: CanvasSelection): List<CanvasItem> = sel.items.filter { !sel.follow.places(it) }
+    private fun liftedOf(sel: CanvasSelection): List<CanvasItem> =
+        sel.items.filter { !sel.follow.places(it) && (it as? ShapeItem)?.isTextOnly != true }
 
     /**
      * The topmost item under [content], or null. The index is queried with a slop-sized rect, but
@@ -1104,6 +1140,8 @@ class InfiniteInteraction(
         movedBy = Pt(at.x - moveAnchor.x, at.y - moveAnchor.y)
         sel.previewMove(movedBy.x, movedBy.y)
         val shift = Affine.translateBy(movedBy.x, movedBy.y)
+        val text = sel.items.filterIsInstance<ShapeItem>().filterTo(HashSet()) { it.isTextOnly }
+        if (text.isNotEmpty()) sel.applyLiveTo(text, shift, fitText = false)
         sel.followShown(shift, shift)
         onLiftSelection(liftedOf(sel), LiftTransform.shift(movedBy.x, movedBy.y))
         onSelectionChanged()
@@ -1136,7 +1174,7 @@ class InfiniteInteraction(
         if (!liftedTransform) return
         // Text hosts reflow live without scaling letters. Their expensive glyph meshes are
         // built asynchronously from conflated snapshots by InfiniteEditor.
-        bakedInLift = if (resize) sel.items.filterTo(HashSet()) { it is ShapeItem } else emptySet()
+        bakedInLift = sel.items.filterTo(HashSet()) { it is ShapeItem && (resize || it.isTextOnly) }
         liftItems = if (bakedInLift.isEmpty()) sel.items else sel.items.filter { it !in bakedInLift }
         onLiftSelection(liftItems, LiftTransform.NONE)
     }
@@ -1178,6 +1216,7 @@ class InfiniteInteraction(
         if (liftedTransform) {
             val swept = sel.previewRotate(at)
             val turn = Affine.rotateAbout(sel.transformPivot ?: Pt.ZERO, swept)
+            if (bakedInLift.isNotEmpty()) sel.applyLiveTo(bakedInLift, turn, fitText = false)
             sel.followShown(turn, turn)
             onLiftSelection(liftItems, LiftTransform.turn(sel.transformPivot ?: Pt.ZERO, swept))
         } else {

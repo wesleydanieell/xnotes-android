@@ -154,14 +154,14 @@ class CanvasSelection(private val doc: InfiniteDocument) {
     }
 
     /** [applyLive] for [only] some of the items, the ones a renderer-driven drag cannot carry. */
-    fun applyLiveTo(only: Set<CanvasItem>, transform: Affine) {
+    fun applyLiveTo(only: Set<CanvasItem>, transform: Affine, fitText: Boolean = true) {
         val changed = ArrayList<CanvasItem>(only.size)
         for (i in items.indices) {
             val item = items[i]
             if (item !in only) continue
             item.restoreGeometry(startSnapshots[i])
             item.applyTransform(transform)
-            if (item is ShapeItem && transform != Affine.IDENTITY) item.fitTextHeight()
+            if (fitText && item is ShapeItem && transform != Affine.IDENTITY) item.fitTextHeight()
             changed.add(item)
         }
         // The rest the renderer is scaling, so connectors glued to them follow where they are drawn.
