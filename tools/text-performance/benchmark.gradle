@@ -1,0 +1,7 @@
+// Opt-in only: normal app/test builds do not include this instrumentation runner.
+allprojects {
+    plugins.withId('com.android.application') {
+        android.defaultConfig.testInstrumentationRunner = 'com.xnotes.platform.GlyphOutlineBenchmark'
+        android.sourceSets.androidTest.java.srcDir(new File(rootDir, 'tools/text-performance/src'))
+    }
+}
