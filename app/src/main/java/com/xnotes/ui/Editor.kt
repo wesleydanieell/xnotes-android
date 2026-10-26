@@ -6021,12 +6021,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     private fun replaceDocument(doc: Document) {
+        val swapStart = android.os.SystemClock.uptimeMillis()
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
         saveViewState() // remember the outgoing folder note's view before switching away
         flowText.endSession() // flushes the typing burst so the autosave below carries it
         flushAutosave() // save the outgoing note if it was autosaving to the folder
         if (state.document.path != doc.path) rememberInactiveDocument()
+        val saveMs = android.os.SystemClock.uptimeMillis() - swapStart
         autosaveUri = null
         // File readouts belong to the outgoing note; a file-backed open re-sets them after the swap.
         state.lastOpenCompacted = doc.compactedOnLoad
@@ -6043,10 +6045,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         history.clear()
         state.invalidateAllCaches()
         state.relayout()
+        val layoutMs = android.os.SystemClock.uptimeMillis() - swapStart - saveMs
         installInitialView(doc.path) // this note's remembered view, or fit width — never the last note's
         refreshContent()
         view.requestRender()
         recoverRecordings(fromSession = false)
+        android.util.Log.i("xnotes.tabs", "paged swap: outgoing=${saveMs}ms layout=${layoutMs}ms finish=${android.os.SystemClock.uptimeMillis() - swapStart - saveMs - layoutMs}ms")
     }
 
     // --- tools & colour ---

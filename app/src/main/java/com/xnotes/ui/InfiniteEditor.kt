@@ -413,14 +413,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         scene.setOrder(items)
         sceneBuild.start(
             items = items,
-            batchSize = 16,
+            // Keep each UI-thread meshing burst short, including on mid-range tablets.
+            batchSize = 4,
             onBatch = { batch ->
                 scene.batch {
                     for (item in batch) if (item !in sceneBuildRemoved) pushItem(item)
                 }
                 view.publish()
             },
-            schedule = { next -> view.postDelayed(next, 16L) },
+            // Yield to queued input without imposing 16 ms of artificial latency per four items.
+            schedule = { next -> view.post(next) },
             onComplete = {
                 android.util.Log.i("xnotes.canvas", "scene ready: ${items.size} items in ${android.os.SystemClock.uptimeMillis() - started}ms")
             },
@@ -2085,6 +2087,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     }
 
     fun replaceDocument(next: InfiniteDocument) {
+        val swapStart = android.os.SystemClock.uptimeMillis()
         AudioRecording.stopFor(this) // closing the canvas places its recording
         AudioPlayback.closeFor(this)
         clearFading() // whatever was melting belongs to the outgoing canvas
@@ -2108,6 +2111,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         applyInitialView()
         refresh()
         view.publish()
+        android.util.Log.i("xnotes.canvas", "canvas swap setup ${android.os.SystemClock.uptimeMillis() - swapStart}ms")
     }
 
     // --- view ---

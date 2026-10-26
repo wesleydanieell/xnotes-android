@@ -9,8 +9,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +54,19 @@ fun NoteTabBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = { onSelect(tab.uri) }) {
-                    Text(tab.title, maxLines = 1, fontSize = 12.sp)
+                    val isCanvas = tab.uri.substringBefore('?').endsWith(".xcanvas", ignoreCase = true) ||
+                        tab.title.endsWith(".xcanvas", ignoreCase = true)
+                    Icon(
+                        imageVector = if (isCanvas) Icons.Outlined.Gesture else Icons.AutoMirrored.Outlined.Article,
+                        contentDescription = if (isCanvas) "Canvas" else "Note",
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        tab.title.replace(Regex("(?i)\\.(xnote|xcanvas)$"), ""),
+                        maxLines = 1,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
                 }
                 TextButton(onClick = { onClose(tab.uri) }, modifier = Modifier.width(36.dp)) {
                     Text("×", fontSize = 16.sp)
