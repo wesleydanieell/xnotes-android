@@ -376,13 +376,14 @@ class InteractionController(
      *  erase yields to a two-finger pinch, a stylus erase ignores incidental finger/palm contact. */
     private var erasingWithFinger = false
 
-    // ITEM CLIPBOARD (in-app, for copy/cut/paste/duplicate)
-    private val itemClipboard = mutableListOf<CanvasItem>()
+    // Shared between paged notes and infinite canvases. The clipboard holds deep copies, not
+    // references to items currently owned by either document.
+    private val itemClipboard get() = com.xnotes.core.workspace.WorkspaceItemClipboard.items
 
-    /** Whether the clipboard was filled by a cut. A cut moves the items rather than copying them,
-     *  so the first paste puts them back and spends the clipboard; a copy's stays for as long as
-     *  the user wants it. */
-    private var clipboardFromCut = false
+    /** A cut is consumed only after the first successful paste. */
+    private var clipboardFromCut: Boolean
+        get() = com.xnotes.core.workspace.WorkspaceItemClipboard.fromCut
+        set(value) { com.xnotes.core.workspace.WorkspaceItemClipboard.fromCut = value }
     fun hasClipboardItems(): Boolean = itemClipboard.isNotEmpty()
 
     // SHAPE
