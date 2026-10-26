@@ -3,6 +3,8 @@ package com.xnotes.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,7 +86,16 @@ fun NoteTabBar(
                     .clip(RoundedCornerShape(8.dp)), 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { onSelect(tab.uri) }) {
+                Row(
+                    Modifier.height(40.dp)
+                        .clickable(
+                            interactionSource = remember(tab.uri) { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelect(tab.uri) },
+                        )
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     val isCanvas = tab.uri.substringBefore('?').endsWith(".xcanvas", ignoreCase = true) ||
                         tab.title.endsWith(".xcanvas", ignoreCase = true)
                     Icon(
