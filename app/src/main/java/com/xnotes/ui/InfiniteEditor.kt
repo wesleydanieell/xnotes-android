@@ -507,11 +507,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
      * here. The behaviour they present is the same, which is what the shared [SelectionMenu] holds
      * them to.
      */
-    private val clipboard = ArrayList<CanvasItem>()
+    private val clipboard get() = com.xnotes.core.workspace.WorkspaceItemClipboard.items
 
-    /** Whether the clipboard was filled by a cut, which the first paste spends. Same rule as the
-     *  paged canvas: a cut moves items, so pasting them back finishes the move. */
-    private var clipboardFromCut = false
+    /** A cut moves items and is spent by the first successful paste, in either editor type. */
+    private var clipboardFromCut: Boolean
+        get() = com.xnotes.core.workspace.WorkspaceItemClipboard.fromCut
+        set(value) { com.xnotes.core.workspace.WorkspaceItemClipboard.fromCut = value }
 
     /** Only text needs a measurer to clone, and the canvas has none; this satisfies the signature. */
     private val textMeasurer = com.xnotes.platform.AndroidTextMeasurer()
