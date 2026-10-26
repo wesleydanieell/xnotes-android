@@ -801,6 +801,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             rememberOpened(uri, name)
             return true
         }
+        val readStarted = android.os.SystemClock.uptimeMillis()
         val doc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use {
@@ -808,6 +809,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 }?.also { it.created = settleCreated(uri, it.created) }
             }.getOrNull()
         } ?: return false
+        android.util.Log.i("xnotes.canvas", "decoded ${doc.items.size} items in ${android.os.SystemClock.uptimeMillis() - readStarted}ms")
         openCanvasDocument(doc, uri, name)
         rememberOpened(uri, name)
         return true
