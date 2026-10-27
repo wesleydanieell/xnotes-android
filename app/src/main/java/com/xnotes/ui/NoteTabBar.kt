@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -171,7 +170,7 @@ fun NoteTabBar(
                 Modifier.width(animatedWidth)
                     .padding(horizontal = 2.dp)
                     .graphicsLayer { alpha = if (draggingUri == tab.uri) 0.55f else 1f }
-                    .clip(RoundedCornerShape(8.dp)), 
+                    .clip(RoundedCornerShape(8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(

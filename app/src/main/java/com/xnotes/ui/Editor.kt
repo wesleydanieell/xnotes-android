@@ -804,7 +804,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             rememberOpened(uri, name)
             return true
         }
-        val readStarted = android.os.SystemClock.uptimeMillis()
         val doc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use {
@@ -812,7 +811,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 }?.also { it.created = settleCreated(uri, it.created) }
             }.getOrNull()
         } ?: return false
-        android.util.Log.i("xnotes.canvas", "decoded ${doc.items.size} items in ${android.os.SystemClock.uptimeMillis() - readStarted}ms")
         openCanvasDocument(doc, uri, name)
         rememberOpened(uri, name)
         return true
@@ -6024,14 +6022,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     private fun replaceDocument(doc: Document) {
-        val swapStart = android.os.SystemClock.uptimeMillis()
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
         saveViewState() // remember the outgoing folder note's view before switching away
         flowText.endSession() // flushes the typing burst so the autosave below carries it
         flushAutosave() // save the outgoing note if it was autosaving to the folder
         if (state.document.path != doc.path) rememberInactiveDocument()
-        val saveMs = android.os.SystemClock.uptimeMillis() - swapStart
         autosaveUri = null
         // File readouts belong to the outgoing note; a file-backed open re-sets them after the swap.
         state.lastOpenCompacted = doc.compactedOnLoad
@@ -6048,12 +6044,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         history.clear()
         state.invalidateAllCaches()
         state.relayout()
-        val layoutMs = android.os.SystemClock.uptimeMillis() - swapStart - saveMs
         installInitialView(doc.path) // this note's remembered view, or fit width — never the last note's
         refreshContent()
         view.requestRender()
         recoverRecordings(fromSession = false)
-        android.util.Log.i("xnotes.tabs", "paged swap: outgoing=${saveMs}ms layout=${layoutMs}ms finish=${android.os.SystemClock.uptimeMillis() - swapStart - saveMs - layoutMs}ms")
     }
 
     // --- tools & colour ---
@@ -8284,11 +8278,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** Swaps which live editor occupies the first/second split slot without reopening documents. */
     var splitSwapped by mutableStateOf(false)
-
-    fun swapSplitPanes() {
-        if (!inSplit) return
-        splitSwapped = !splitSwapped
-    }
 
     /** The pane that keyboard shortcuts and the file/export actions act on. */
     var focusedPane by mutableStateOf(Pane.PRIMARY)
