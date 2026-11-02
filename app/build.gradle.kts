@@ -28,7 +28,7 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
-        versionCode = 68
+        versionCode = System.getenv("COMMUNITY_VERSION_CODE")?.toIntOrNull() ?: 68
         versionName = "0.9.7"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -94,6 +94,12 @@ android {
             applicationIdSuffix = ".community"
             versionNameSuffix = "-community"
             matchingFallbacks += listOf("release")
+            System.getenv("COMMUNITY_VERSION_NAME")?.takeIf { it.isNotBlank() }?.let { tag ->
+                val channel = tag.removePrefix("community-v")
+                    .removePrefix(defaultConfig.versionName.orEmpty())
+                    .removePrefix("-")
+                if (channel.isNotBlank()) versionNameSuffix = "-community-$channel"
+            }
         }
     }
 
