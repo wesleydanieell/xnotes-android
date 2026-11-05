@@ -1478,7 +1478,7 @@ private fun EditorPane(
                     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                         AndroidView(
                             factory = { detached(canvas.surfaces) },
-                            modifier = Modifier.fillMaxSize().externalDropTarget(canvas.externalDrop),
+                            modifier = Modifier.fillMaxSize(),
                             update = { canvas.view.publish() },
                         )
                         canvas.editingField?.let { field ->
@@ -1528,7 +1528,7 @@ private fun EditorPane(
                         Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds().endsPageSelection(editor)) {
                             AndroidView(
                                 factory = { detached(editor.surfaces) },
-                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop),
+                                modifier = Modifier.fillMaxSize(),
                                 update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
                             )
                             editor.editingField?.let { field ->
