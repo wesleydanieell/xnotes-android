@@ -59,6 +59,8 @@ data class Settings(
     val canvasToolbarLayout: ToolbarLayout = ToolbarLayout.CANVAS_DEFAULT,
     /** Null means legacy settings: derive a workspace from the existing single-bar layouts. */
     val toolbarWorkspaces: ToolbarWorkspaces? = null,
+    /** False only for profiles saved before the standalone tabs bar existed. */
+    val documentTabsWorkspaceInitialized: Boolean = true,
     /** Named snapshots of the note and canvas toolbar profiles. */
     val toolbarWorkspacePresets: List<ToolbarWorkspacePreset> = emptyList(),
     val activeColor: Int = 0,
@@ -117,16 +119,20 @@ data class Settings(
     /** Full workspace edits also update the legacy layouts used by older readers. */
     fun withToolbarWorkspaces(workspaces: ToolbarWorkspaces): Settings = copy(
         toolbarWorkspaces = workspaces,
+        documentTabsWorkspaceInitialized = true,
         toolbarLayout = workspaces.note.bars.first().layout,
         canvasToolbarLayout = workspaces.canvas.bars.first().layout,
     )
 
     /** Read old settings without rewriting or discarding a user's custom toolbar placement. */
-    fun effectiveToolbarWorkspaces(): ToolbarWorkspaces = toolbarWorkspaces
-        ?: ToolbarWorkspaces.fromLegacy(toolbarLayout, canvasToolbarLayout).let { legacy ->
-            // Factory defaults get a dedicated tab bar; upgraded custom layouts stay untouched.
-            val initial = if (toolbarLayout == ToolbarLayout.DEFAULT &&
-                canvasToolbarLayout == ToolbarLayout.CANVAS_DEFAULT
+    fun effectiveToolbarWorkspaces(): ToolbarWorkspaces = toolbarWorkspaces?.let { saved ->
+        if (documentTabsWorkspaceInitialized) saved
+        else ToolbarWorkspaces.withDefaultDocumentTabs(saved)
+    } ?: ToolbarWorkspaces.fromLegacy(toolbarLayout, canvasToolbarLayout).let { legacy ->
+            // Legacy profiles migrate once, while factory defaults already include a tab bar.
+            val initial = if (!documentTabsWorkspaceInitialized ||
+                (toolbarLayout == ToolbarLayout.DEFAULT &&
+                    canvasToolbarLayout == ToolbarLayout.CANVAS_DEFAULT)
             ) ToolbarWorkspaces.withDefaultDocumentTabs(legacy) else legacy
             val look = prefs.toolbarLook
             val anchor = when (look.position) {
@@ -169,6 +175,7 @@ data class Settings(
             .put("toolbar_layout", toolbarLayoutJson(toolbarLayout))
             .put("canvas_toolbar_layout", toolbarLayoutJson(canvasToolbarLayout))
             .apply { toolbarWorkspaces?.let { put("toolbar_workspaces", ToolbarWorkspaceJson.write(it)) } }
+            .put("document_tabs_workspace_initialized", documentTabsWorkspaceInitialized)
             .put("toolbar_workspace_presets", ToolbarWorkspacePresetsJson.write(toolbarWorkspacePresets))
             .put("active_color", activeColor)
             .put("last_tool", lastTool.id)
@@ -226,6 +233,7 @@ data class Settings(
                     ToolbarLayout.CANVAS_DEFAULT,
                 ),
                 toolbarWorkspaces = ToolbarWorkspaceJson.read(o.optJSONObject("toolbar_workspaces")),
+                documentTabsWorkspaceInitialized = o.optBoolean("document_tabs_workspace_initialized", false),
                 toolbarWorkspacePresets = ToolbarWorkspacePresetsJson.read(o.optJSONArray("toolbar_workspace_presets")),
                 activeColor = o.optInt("active_color", 0).coerceIn(0, InkPalette.MAX_SWATCHES - 1),
                 // Only tools the toolbar can arm come back; a transient one (e.g. TEXT_BOX) would

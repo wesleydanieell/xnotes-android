@@ -163,8 +163,13 @@ data class ToolbarWorkspaces(
     companion object {
         /** A separate, movable tab bar for new installations; no legacy bar is rewritten. */
         fun withDefaultDocumentTabs(workspaces: ToolbarWorkspaces): ToolbarWorkspaces {
-            fun addTabs(workspace: ToolbarWorkspace) = workspace.addBar(
-                ToolbarBar(
+            fun addTabs(workspace: ToolbarWorkspace): ToolbarWorkspace {
+                if (workspace.bars.size >= 32 || workspace.bars.any { bar ->
+                    bar.layout.sections.any { section ->
+                        section.entries.any { it.item == ToolbarItem.DOCUMENT_TABS }
+                    }
+                }) return workspace
+                return workspace.addBar(ToolbarBar(
                     id = "document-tabs",
                     name = "Document tabs",
                     layout = ToolbarLayout(listOf(
@@ -174,8 +179,8 @@ data class ToolbarWorkspaces(
                         anchor = ToolbarAnchor.TOP_CENTER,
                         floating = true,
                     ),
-                ),
-            )
+                ))
+            }
             return workspaces.copy(note = addTabs(workspaces.note), canvas = addTabs(workspaces.canvas))
         }
 

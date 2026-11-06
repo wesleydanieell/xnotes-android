@@ -231,6 +231,32 @@ class ToolbarWorkspaceJsonTest {
         assertEquals((5..9).toList(), migrated.sections.single().entries[1].colorIndices(10).toList())
     }
 
+    @Test fun savedLegacyWorkspacesGetTabsOnceWithoutForcingThemBack() {
+        val original = ToolbarWorkspaces.fromLegacy(
+            ToolbarLayout.DEFAULT.moveSection(0, 2),
+            ToolbarLayout.CANVAS_DEFAULT.moveSection(0, 2),
+        )
+        val oldJson = Settings(toolbarWorkspaces = original).toJson()
+            .apply { remove("document_tabs_workspace_initialized") }
+        val imported = Settings.fromJson(oldJson)
+        val upgraded = imported.effectiveToolbarWorkspaces()
+        assertEquals(2, upgraded.note.bars.size)
+        assertEquals(2, upgraded.canvas.bars.size)
+        assertEquals(original.note.bars.first(), upgraded.note.bars.first())
+        assertEquals(original.canvas.bars.first(), upgraded.canvas.bars.first())
+
+        val saved = imported.withToolbarWorkspaces(upgraded)
+        val removed = saved.withToolbarWorkspaces(
+            upgraded.copy(
+                note = upgraded.note.removeBar("document-tabs"),
+                canvas = upgraded.canvas.removeBar("document-tabs"),
+            ),
+        )
+        val restored = Settings.fromJson(removed.toJson())
+        assertEquals(original, restored.effectiveToolbarWorkspaces())
+        assertTrue(restored.documentTabsWorkspaceInitialized)
+    }
+
     @Test fun factoryWorkspacesShowTabsAsIndependentFloatingBars() {
         val defaults = Settings().effectiveToolbarWorkspaces()
         for (workspace in listOf(defaults.note, defaults.canvas)) {
