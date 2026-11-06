@@ -80,6 +80,8 @@ import com.xnotes.core.search.TypedTexts
 import com.xnotes.core.model.deepCopy
 import com.xnotes.core.model.snapshot
 import com.xnotes.core.model.insets
+import com.xnotes.core.model.sourceHeight
+import com.xnotes.core.model.sourceWidth
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.text.CellIndex
 import com.xnotes.core.text.CharStyle
@@ -145,6 +147,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.xnotes.core.model.sourcePoint
+import com.xnotes.core.model.displayRects
 
 /**
  * The app-side glue between the imperative canvas (CanvasView + CanvasState +
@@ -459,6 +463,51 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private val session = com.xnotes.platform.SessionStore(sessionDir, codec, pdfDir, imageDir)
     private val canvasSession = com.xnotes.platform.CanvasSessionStore(sessionDir, canvasCodec, imageDir)
     private val viewStates = com.xnotes.platform.ViewStateStore(com.xnotes.platform.JsonStore.viewStates(appContext))
+    /**
+     * Parsed documents for recently switched-away tabs. This stores only model objects, never
+     * render surfaces, page bitmaps or GL contexts. Limit both count and document complexity;
+     * PDF-backed notes are excluded because their extracted PDF is released on document swap.
+     */
+    private val inactiveDocuments = object : LinkedHashMap<String, Document>(3, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Document>?) = size > 2
+    }
+    private val inactiveCanvases = object : LinkedHashMap<String, com.xnotes.core.infinite.InfiniteDocument>(3, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, com.xnotes.core.infinite.InfiniteDocument>?) = size > 2
+    }
+
+    fun forgetInactiveDocument(uri: String) {
+        inactiveDocuments.remove(uri)
+        inactiveCanvases.remove(uri)
+    }
+    fun clearInactiveDocuments() {
+        inactiveDocuments.clear()
+        inactiveCanvases.clear()
+    }
+
+    private fun rememberInactiveCanvas() {
+        if (!canvasOpen) return
+        val doc = infinite.document
+        val uri = doc.path ?: return
+        if (canvasAutosaveUri == uri && doc.items.size <= 1_500) inactiveCanvases[uri] = doc
+    }
+
+    /** Finish the canvas's edits before switching the pane to a paged note. */
+    private fun leaveCanvasForPagedNote() {
+        if (!canvasOpen) return
+        infinite.commitText()
+        flushCanvasAutosave()
+        rememberInactiveCanvas()
+        canvasAutosaveUri = null
+        canvasOpen = false
+    }
+
+    private fun rememberInactiveDocument() {
+        val doc = state.document
+        val uri = doc.path ?: return
+        if (autosaveUri != uri || doc.pdfFile != null || doc.pages.size > 12) return
+        if (doc.pages.sumOf { it.items.size } > 1_500) return
+        inactiveDocuments[uri] = doc
+    }
     private var lastSessionContentVersion = -1
     private var sessionLoaded = false
 
@@ -782,6 +831,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * main thread; the model swap itself hops back to the main thread.
      */
     suspend fun openCanvasAsync(uri: String, name: String?): Boolean {
+        val cached = inactiveCanvases.remove(uri)
+        if (cached != null) {
+            openCanvasDocument(cached, uri, name)
+            rememberOpened(uri, name)
+            return true
+        }
         val doc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use {
@@ -800,7 +855,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         displayName: String?,
         fromSession: Boolean = false,
     ) {
-        flushAutosave() // a paged note may be open underneath; do not leave its edits unwritten
+        if (canvasOpen) {
+            infinite.commitText()
+            flushCanvasAutosave()
+            if (infinite.document.path != uri) rememberInactiveCanvas()
+        } else {
+            flushAutosave() // a paged note may be open underneath; do not leave its edits unwritten
+            rememberInactiveDocument()
+        }
         doc.path = uri
         doc.displayName = displayName
         val canvas = infinite
@@ -835,6 +897,73 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 }
             }.getOrDefault(false)
         }
+
+    /** Save an explicitly requested canvas before leaving it, and continue only on success. */
+    fun saveCanvasToThen(uri: String, name: String?, onDone: (Boolean) -> Unit) {
+        val canvas = infinite
+        canvas.commitText()
+        val doc = canvas.document
+        val snapshot = doc.snapshotForWrite()
+        val wasDirty = doc.dirty
+        doc.dirty = false
+        canvasDebounceJob?.cancel()
+        val pending = canvasWriteJob
+        savingNote = true
+        canvasWriteJob = autosaveScope.launch {
+            pending?.join()
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                writeCanvasSafely(uri, snapshot)
+            }
+            savingNote = false
+            if (ok && canvas.document === doc) {
+                doc.path = uri
+                if (name != null) doc.displayName = name
+                canvasAutosaveUri = if (browseRoot?.let { isUnderTree(uri, it) } == true) uri else null
+                invalidateThumb(uri)
+            } else if (!ok) {
+                if (wasDirty && canvas.document === doc) doc.dirty = true
+                message = appContext.getString(R.string.err_save_note)
+            }
+            onDone(ok && canvas.document === doc && !doc.dirty)
+        }
+    }
+
+    /** Create a durable file for a new canvas before switching away from it. */
+    fun saveNewCanvasToThen(onDone: (Boolean) -> Unit) {
+        val canvas = infinite
+        canvas.commitText()
+        val doc = canvas.document
+        val snapshot = doc.snapshotForWrite()
+        val wasDirty = doc.dirty
+        doc.dirty = false
+        val root = browseRoot ?: com.xnotes.platform.AppStorageDocumentsProvider.treeUri(appContext).toString()
+        canvasDebounceJob?.cancel()
+        val pending = canvasWriteJob
+        savingNote = true
+        canvasWriteJob = autosaveScope.launch {
+            pending?.join()
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val parent = android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(root))
+                    val name = uniqueDocumentName(root, parent, "", com.xnotes.core.util.DocumentKind.CANVAS)
+                    val uri = createNoteFile(root, parent, name) { canvasCodec.write(snapshot, it) }
+                    uri?.let { it to name }
+                }.getOrNull()
+            }
+            savingNote = false
+            if (result != null && canvas.document === doc) {
+                doc.path = result.first
+                doc.displayName = result.second
+                canvasAutosaveUri = if (browseRoot == root) result.first else null
+                rememberStamp(result.first)
+                invalidateThumb(result.first)
+            } else if (result == null) {
+                if (wasDirty && canvas.document === doc) doc.dirty = true
+                message = appContext.getString(R.string.err_save_note)
+            }
+            onDone(result != null && canvas.document === doc && !doc.dirty)
+        }
+    }
 
     private fun scheduleCanvasAutosave() {
         val uri = canvasAutosaveUri ?: return
@@ -1137,9 +1266,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val page = state.document.pages.getOrNull(pageIndex) ?: return null
         if (page.markups.isEmpty()) return null
         val local = state.toPageSpace(pageIndex, content)
+        // Markups lie on the page as it was before room was inserted, and room holds none.
+        val at = page.sourcePoint(local) ?: return null
         val ptPerPx = 72.0 / state.document.dpi
-        val m = MarkupPainter.markupAt(page.markups, local.x * ptPerPx, local.y * ptPerPx, markupSlopPt()) ?: return null
-        return MarkupHit(pageIndex, m, local)
+        val m = MarkupPainter.markupAt(page.markups, at.x * ptPerPx, at.y * ptPerPx, markupSlopPt()) ?: return null
+        return MarkupHit(pageIndex, m, at)
     }
 
     /** How far off a markup or a written address a tap may land, in points at the current zoom. */
@@ -1186,7 +1317,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val b = MarkupPainter.bounds(m) ?: return null
         if (pageIndex !in state.pageRects.indices) return null
         val s = state.document.dpi / 72.0
-        val c = state.fromPageSpaceRect(pageIndex, Rect(b.x * s, b.y * s, b.w * s, b.h * s))
+        val shown = state.document.pages[pageIndex].displayRects(Rect(b.x * s, b.y * s, b.w * s, b.h * s))
+        if (shown.isEmpty()) return null
+        val c = state.fromPageSpaceRect(pageIndex, shown.reduce { acc, r -> acc.union(r) })
         val tl = state.contentToViewport(Pt(c.left, c.top))
         val br = state.contentToViewport(Pt(c.right, c.bottom))
         val marks = Rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y)
@@ -1652,10 +1785,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             val page = state.document.pages.getOrNull(pageIndex) ?: return@onLinkTap false
             val pdfIdx = page.pdfKey ?: return@onLinkTap false
             if (page.width <= 0.0 || page.height <= 0.0) return@onLinkTap false
+            // Links lie on the page as it was before room was inserted, and room holds none.
+            val at = page.sourcePoint(pageLocal) ?: return@onLinkTap false
             // Into PDF points, at the same dpi/72 the page renders with.
             val ptPerPx = 72.0 / state.document.dpi
-            val x = (pageLocal.x * ptPerPx).toFloat()
-            val y = (pageLocal.y * ptPerPx).toFloat()
+            val x = (at.x * ptPerPx).toFloat()
+            val y = (at.y * ptPerPx).toFloat()
             val slop = (AUTO_LINK_SLOP_DP * state.devicePxPerDp / state.zoom * ptPerPx).toFloat()
             if (src.hasLinks(pdfIdx)) {
                 val link = src.linkAt(pdfIdx, x, y) ?: return@onLinkTap openAutoLink(src, pdfIdx, x, y, slop)
@@ -2117,6 +2252,33 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     private fun installPageBackground() {
         state.paintPageBackground = { page, renderer, res, region -> paintBackground(page, renderer, res, region) }
+        state.paintRoomPaper = { view, renderer -> paintRoomPaper(view, renderer) }
+    }
+
+    /**
+     * The paper [view]'s old layers leave bare on its page, ruled as the page will be: the room
+     * opening on a PDF page, ruled as its margins are, or the page a plain page grew by. Closing
+     * room leaves nothing bare.
+     */
+    private fun paintRoomPaper(view: com.xnotes.canvas.RoomView, r: Renderer) {
+        if (view.shift <= 0.0 || view.sideways) return
+        val page = view.page
+        // While the pen drags the page has not grown yet, so it is ruled as it will be.
+        val shown = if (!view.live) page else Page(
+            page.width, page.height + view.shift, pdfPage = page.pdfPage, style = page.style, margins = page.margins,
+            pdfTurn = page.pdfTurn, rooms = com.xnotes.core.model.Rooms.opened(page.rooms, view.split, view.shift),
+        )
+        val cover = state.footprint(shown)
+        val region = if (page.pdfPage != null) {
+            Rect(cover.left, view.split, cover.w, view.shift)
+        } else {
+            Rect(cover.left, view.cover.bottom, cover.w, cover.bottom - view.cover.bottom)
+        }
+        if (region.h <= 0.0) return
+        r.withSave {
+            r.clipRect(region)
+            TemplateLibrary.paint(r, state.document, shown, cover, region)
+        }
     }
 
     /** The open note's page background over [region] at [res]; [minLine] is the template's thinnest line in content px. */
@@ -2125,8 +2287,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val pi = page.pdfKey
         val markups = page.markups
         if (src != null && pi != null) {
-            // The raster covers the page's content box only; a margin is paper beside it.
-            val slice = clampToContent(region, page)
+            // The raster covers the page's content box only; a margin is paper beside it. With room
+            // in it, the content box is the page as it was, rendered once and drawn in bands.
+            val banded = page.rooms.isNotEmpty()
+            val sw = page.sourceWidth
+            val sh = page.sourceHeight
+            val need = if (banded) com.xnotes.core.model.Rooms.sourceOf(region, page.rooms, sw, sh) else region
+            val slice = need?.let { clampToContent(it, sw, sh) }
             if (slice != null) {
                 val rx = (slice.left * res).toInt()
                 val ry = (slice.top * res).toInt()
@@ -2136,7 +2303,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 // points, so their PDF runs past the paper by under a point, cropped as before.
                 val pxPerPt = res * state.document.dpi / 72.0
                 src.renderRegion(pi, pxPerPt, rx, ry, rw, rh, pdfPageFilter(), markups)?.let { bg ->
-                    renderer.drawRaster(bg, slice)
+                    if (banded) {
+                        com.xnotes.core.model.Rooms.drawBanded(renderer, bg, Rect(rx / res, ry / res, rw / res, rh / res), page.rooms, sw, sh)
+                    } else {
+                        renderer.drawRaster(bg, slice)
+                    }
                     bg.recycle()
                 }
             }
@@ -2147,12 +2318,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if (pi == null) MarkupPainter.paint(renderer, markups, state.document.dpi / 72.0)
     }
 
-    /** [region] cropped to [page]'s content box (its stored size), or null when it misses it. */
-    private fun clampToContent(region: com.xnotes.core.geometry.Rect, page: Page): com.xnotes.core.geometry.Rect? {
+    /** [region] cropped to a [w] by [h] content box, a page's own size before any room, or null when it misses it. */
+    private fun clampToContent(region: com.xnotes.core.geometry.Rect, w: Double, h: Double): com.xnotes.core.geometry.Rect? {
         val l = region.left.coerceAtLeast(0.0)
         val t = region.top.coerceAtLeast(0.0)
-        val r = region.right.coerceAtMost(page.width)
-        val b = region.bottom.coerceAtMost(page.height)
+        val r = region.right.coerceAtMost(w)
+        val b = region.bottom.coerceAtMost(h)
         return if (r > l && b > t) com.xnotes.core.geometry.Rect(l, t, r - l, b - t) else null
     }
 
@@ -2314,7 +2485,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val oldPages = publishedPageList
         val (addedW, addedH) = doc.blankPageSize(doc.pages.lastOrNull())
         val frame = flowLayout.layout(
-            doc.flow, doc.pages.map { PageBox(it.width, it.height) }, doc.dpi,
+            doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi,
             firstPage = flowStart(doc), addedPage = PageBox(addedW, addedH),
         )
         // What this frame actually shows, not what the caller meant it to: an edit
@@ -2609,7 +2780,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private fun flowExportHooks(doc: Document): com.xnotes.platform.PdfExporter.FlowExport {
         if (doc.flow.isEmpty) return com.xnotes.platform.PdfExporter.FlowExport.NONE
         val frame = themedFlowLayout(doc.flow)
-            .layout(doc.flow, doc.pages.map { PageBox(it.width, it.height) }, doc.dpi, firstPage = flowStart(doc))
+            .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
         val index = HashMap<Page, Int>(doc.pages.size * 2)
         doc.pages.forEachIndexed { i, p -> index[p] = i }
         return com.xnotes.platform.PdfExporter.FlowExport(doc.flow, frame) { index[it] }
@@ -3694,6 +3865,20 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     suspend fun openAsync(uri: String, name: String? = null) {
         if (opening) return
+        // A tab switch commonly returns to a document decoded moments ago. Reuse its model
+        // instead of re-reading and parsing the ZIP; replaceDocument still resets render caches,
+        // history, gestures and applies the remembered viewport as for any normal open.
+        val cached = inactiveDocuments.remove(uri)
+        if (cached != null) {
+            leaveCanvasForPagedNote()
+            replaceDocument(cached)
+            maybeBindAutosave(uri)
+            noteOpen = true
+            rememberOpened(uri, name)
+            state.lastOpenReadMs = 0L
+            state.lastOpenTotalMs = 0L
+            return
+        }
         openCancelled.set(false)
         opening = true
         val t0 = System.nanoTime()
@@ -3723,6 +3908,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             doc.path = uri
             doc.displayName = name
             doc.dirty = false
+            leaveCanvasForPagedNote()
             replaceDocument(doc)
             state.openFileBytes = fileBytes
             state.lastSaveBytes = fileBytes // the on-disk size, until the first autosave rewrites it
@@ -3880,12 +4066,15 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             runCatching {
                 com.xnotes.platform.PdfSource.create(file)?.let { src ->
                     page.pdfKey?.let { pi ->
-                        val pw = (page.width * scale).toInt().coerceAtLeast(1)
-                        val ph = (page.height * scale).toInt().coerceAtLeast(1)
+                        // The page as it was, before any room: drawn in bands through the room inserted since.
+                        val sw = page.sourceWidth
+                        val sh = page.sourceHeight
+                        val pw = (sw * scale).toInt().coerceAtLeast(1)
+                        val ph = (sh * scale).toInt().coerceAtLeast(1)
                         com.xnotes.platform.PdfSource.withPriority(com.xnotes.platform.PdfPriority.THUMBNAIL) {
                             src.renderPage(pi, pw, ph, filter, page.markups)
                         }?.let { bg ->
-                            r.drawRaster(bg, Rect(0.0, 0.0, page.width, page.height))
+                            com.xnotes.core.model.Rooms.drawBanded(r, bg, Rect(0.0, 0.0, sw, sh), page.rooms, sw, sh)
                             bg.recycle()
                         }
                     }
@@ -3899,7 +4088,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         PageLayers.paint(itemsSnapshot(page), {
             if (!doc.flow.isEmpty) {
                 val frame = themedFlowLayout(doc.flow)
-                    .layout(doc.flow, doc.pages.map { PageBox(it.width, it.height) }, doc.dpi, throughPage = index, firstPage = flowStart(doc))
+                    .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, throughPage = index, firstPage = flowStart(doc))
                 FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height))
             }
         }) { it.paint(r) }
@@ -4429,7 +4618,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             android.provider.DocumentsContract.createDocument(appContext.contentResolver, parent, "application/octet-stream", name)
         }.getOrNull() ?: return null
         return runCatching {
-            appContext.contentResolver.openOutputStream(uri, "wt")?.use { write(it) }
+            val output = appContext.contentResolver.openOutputStream(uri, "wt")
+                ?: throw java.io.IOException("Could not open created document")
+            output.use { write(it) }
             uri.toString()
         }.getOrElse {
             runCatching { android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
@@ -4503,7 +4694,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             com.xnotes.core.text.MarkdownParser.parse(markdown, newTableDefaults.style, toolbarInk()),
         )
         val layout = themedFlowLayout(doc.flow)
-        fun frame() = layout.layout(doc.flow, doc.pages.map { PageBox(it.width, it.height) }, doc.dpi, firstPage = flowStart(doc))
+        fun frame() = layout.layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
         frame().pages.firstOrNull()?.contentRect?.w?.let { width ->
             for (b in CellIndex(doc.flow.paragraphs).tables) b.table.widths = layout.fitColumns(doc.flow, b.table, width)
         }
@@ -6315,6 +6506,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         saveViewState() // remember the outgoing folder note's view before switching away
         flowText.endSession() // flushes the typing burst so the autosave below carries it
         flushAutosave() // save the outgoing note if it was autosaving to the folder
+        if (state.document.path != doc.path) rememberInactiveDocument()
         autosaveUri = null
         // File readouts belong to the outgoing note; a file-backed open re-sets them after the swap.
         state.lastOpenCompacted = doc.compactedOnLoad
@@ -7247,19 +7439,20 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /**
      * Give the plain pages at [indices] the size [choice] makes, as one undo step. Nothing on them is
      * scaled or moved: what a smaller page leaves off stays there out of sight, and comes back if the
-     * page grows again. PDF pages keep theirs.
+     * page grows again. The room inserted into them becomes plain page. PDF pages keep theirs.
      */
     fun resizePages(indices: List<Int>, choice: PageSizeChoice) {
         val all = indices.distinct().sorted().mapNotNull { pageAt(it) }
         val plain = all.filter { it.pdfPage == null }
         if (plain.size < all.size) message = appContext.getString(R.string.pdf_pages_keep_size)
         val (w, h) = choice.pixels(state.document.dpi)
-        val pages = plain.filter { it.width != w || it.height != h }
+        val pages = plain.filter { it.width != w || it.height != h || it.rooms.isNotEmpty() }
         if (pages.isEmpty()) return
         val before = pages.map { PageShape.of(it) }
         for (page in pages) {
             page.width = w
             page.height = h
+            page.rooms = emptyList()
         }
         history.push(ReshapePages(pages, before, pages.map { PageShape.of(it) }))
         afterReshape(pages)

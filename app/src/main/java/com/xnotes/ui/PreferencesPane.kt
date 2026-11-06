@@ -787,6 +787,26 @@ fun PreferencesPane(
                 Text("Copiar para " + if (canvasTab) "XNotes" else "XCanvas")
             }
             }
+            FieldLabel(stringResource(R.string.pref_document_tabs_mode))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((mode, label) in listOf(
+                    "auto" to R.string.document_tabs_auto,
+                    "compact" to R.string.document_tabs_compact,
+                    "expanded" to R.string.document_tabs_expanded,
+                )) {
+                    Chip(stringResource(label), prefs.documentTabsMode == mode) {
+                        updateHome(prefs.copy(documentTabsMode = mode))
+                    }
+                }
+            }
+            FieldLabel(stringResource(R.string.pref_toolbar_colours_n, editor.toolbarColorCount))
+            Slider(
+                value = editor.toolbarColorCount.toFloat(),
+                onValueChange = { editor.applyToolbarColorCount(Math.round(it)) },
+                valueRange = 1f..InkPalette.MAX_SWATCHES.toFloat(),
+                steps = InkPalette.MAX_SWATCHES - 2,
+                modifier = Modifier.width(280.dp),
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
