@@ -124,6 +124,10 @@ data class Settings(
     /** Read old settings without rewriting or discarding a user's custom toolbar placement. */
     fun effectiveToolbarWorkspaces(): ToolbarWorkspaces = toolbarWorkspaces
         ?: ToolbarWorkspaces.fromLegacy(toolbarLayout, canvasToolbarLayout).let { legacy ->
+            // Factory defaults get a dedicated tab bar; upgraded custom layouts stay untouched.
+            val initial = if (toolbarLayout == ToolbarLayout.DEFAULT &&
+                canvasToolbarLayout == ToolbarLayout.CANVAS_DEFAULT
+            ) ToolbarWorkspaces.withDefaultDocumentTabs(legacy) else legacy
             val look = prefs.toolbarLook
             val anchor = when (look.position) {
                 ToolbarPosition.TOP -> ToolbarAnchor.TOP_CENTER
@@ -137,11 +141,13 @@ data class Settings(
                 ToolbarSize.COMFORTABLE -> ToolbarScale.COMFORTABLE
             }
             fun withLook(workspace: com.xnotes.core.tools.ToolbarWorkspace) = workspace.copy(
-                bars = workspace.bars.map { bar ->
-                    bar.copy(geometry = bar.geometry.copy(anchor = anchor, scale = scale, floating = look.floating))
+                bars = workspace.bars.mapIndexed { index, bar ->
+                    if (index == 0) bar.copy(geometry = bar.geometry.copy(
+                        anchor = anchor, scale = scale, floating = look.floating,
+                    )) else bar
                 },
             )
-            legacy.copy(note = withLook(legacy.note), canvas = withLook(legacy.canvas))
+            initial.copy(note = withLook(initial.note), canvas = withLook(initial.canvas))
         }
 
     fun withSwatch(role: SwatchRole, index: Int, color: Rgba): Settings {

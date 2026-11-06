@@ -39,6 +39,8 @@ internal fun ToolbarElementsEditor(
     colorControlsExpanded: Boolean,
     onToggleColorControls: () -> Unit,
     onColorCountChange: (Int) -> Unit,
+    documentTabsMode: String,
+    onDocumentTabsModeChange: (String) -> Unit,
     onApplyLayout: (ToolbarLayout) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -74,6 +76,20 @@ internal fun ToolbarElementsEditor(
                 onApplyLayout(currentLayout().setEntrySize(entryPosition.first, entryPosition.second, size))
             },
         )
+    }
+    if (activeEntry?.item == ToolbarItem.DOCUMENT_TABS) {
+        ElementsFieldLabel(stringResource(R.string.pref_document_tabs_mode))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((mode, label) in listOf(
+                "auto" to R.string.document_tabs_auto,
+                "compact" to R.string.document_tabs_compact,
+                "expanded" to R.string.document_tabs_expanded,
+            )) {
+                PreferenceChoiceChip(stringResource(label), documentTabsMode == mode) {
+                    onDocumentTabsModeChange(mode)
+                }
+            }
+        }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Paleta de cores", style = MaterialTheme.typography.titleSmall)

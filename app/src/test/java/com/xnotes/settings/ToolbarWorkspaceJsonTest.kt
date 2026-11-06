@@ -231,6 +231,21 @@ class ToolbarWorkspaceJsonTest {
         assertEquals((5..9).toList(), migrated.sections.single().entries[1].colorIndices(10).toList())
     }
 
+    @Test fun factoryWorkspacesShowTabsAsIndependentFloatingBars() {
+        val defaults = Settings().effectiveToolbarWorkspaces()
+        for (workspace in listOf(defaults.note, defaults.canvas)) {
+            assertEquals(2, workspace.bars.size)
+            val tabs = workspace.bars.last()
+            assertEquals("document-tabs", tabs.id)
+            assertTrue(tabs.geometry.floating)
+            assertEquals(ToolbarItem.DOCUMENT_TABS,
+                tabs.layout.sections.single().entries.single().item)
+        }
+        val customized = Settings(toolbarLayout = ToolbarLayout.DEFAULT.moveSection(0, 2))
+            .effectiveToolbarWorkspaces()
+        assertEquals(1, customized.note.bars.size)
+    }
+
     @Test fun unsupportedSchemaFallsBackToLegacySettingsSafely() {
         val json = Settings().toJson()
         json.put("toolbar_workspaces", ToolbarWorkspaceJson.write(
@@ -238,7 +253,9 @@ class ToolbarWorkspaceJsonTest {
         ).put("version", 99))
         val restored = Settings.fromJson(json)
         assertNull(restored.toolbarWorkspaces)
-        assertEquals(ToolbarLayout.DEFAULT, restored.effectiveToolbarWorkspaces().note.bars.single().layout)
+        val workspace = restored.effectiveToolbarWorkspaces().note
+        assertEquals(ToolbarLayout.DEFAULT, workspace.bars.first().layout)
+        assertEquals(ToolbarItem.DOCUMENT_TABS, workspace.bars.last().layout.sections.single().entries.single().item)
     }
 
     @Test fun malformedAndWrongContextEntriesAreFilteredWithoutAppendingMissingTools() {

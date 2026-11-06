@@ -166,15 +166,13 @@ internal val LocalToolbarTabExtension = compositionLocalOf<ToolbarTabExtension?>
 
 /** Reuse the live document tab strip as a movable toolbar element. */
 @Composable
-internal fun DocumentTabsToolbarItem() {
+internal fun DocumentTabsToolbarItem(floating: Boolean) {
     val tabs = LocalToolbarTabExtension.current
     val label = stringResource(R.string.toolbar_document_tabs)
     if (tabs == null) {
         Text(label, color = LocalPalette.current.textDim.toComposeColor(),
             modifier = Modifier.padding(horizontal = 12.dp))
-    } else if (!LocalBar.current.vertical) {
-        Box(Modifier.width(320.dp)) { tabs.content() }
-    } else {
+    } else if (LocalBar.current.vertical) {
         val expanded = remember { mutableStateOf(false) }
         Box {
             ToolbarIcon(XnotesIcons.view, label, active = expanded.value) { expanded.value = true }
@@ -182,6 +180,20 @@ internal fun DocumentTabsToolbarItem() {
                 Box(Modifier.width(320.dp)) { tabs.content() }
             }
         }
+    } else if (floating) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (tabs.expanded) {
+                Box(Modifier.width(280.dp)) { tabs.content() }
+                ToolbarIcon(Icons.Filled.KeyboardArrowUp, label) { tabs.onToggle() }
+            } else {
+                ToolbarIcon(XnotesIcons.view, label) { tabs.onToggle() }
+                Text(label, color = LocalPalette.current.text.toComposeColor(),
+                    modifier = Modifier.padding(end = 8.dp))
+                ToolbarIcon(Icons.Filled.KeyboardArrowDown, label) { tabs.onToggle() }
+            }
+        }
+    } else {
+        Box(Modifier.width(320.dp)) { tabs.content() }
     }
 }
 internal val LocalGroupedToolbarSurface = compositionLocalOf { false }

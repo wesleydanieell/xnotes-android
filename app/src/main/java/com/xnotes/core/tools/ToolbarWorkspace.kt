@@ -161,6 +161,24 @@ data class ToolbarWorkspaces(
     }
 
     companion object {
+        /** A separate, movable tab bar for new installations; no legacy bar is rewritten. */
+        fun withDefaultDocumentTabs(workspaces: ToolbarWorkspaces): ToolbarWorkspaces {
+            fun addTabs(workspace: ToolbarWorkspace) = workspace.addBar(
+                ToolbarBar(
+                    id = "document-tabs",
+                    name = "Document tabs",
+                    layout = ToolbarLayout(listOf(
+                        ToolbarSection(listOf(ToolbarEntry(ToolbarItem.DOCUMENT_TABS))),
+                    )),
+                    geometry = ToolbarGeometry(
+                        anchor = ToolbarAnchor.TOP_CENTER,
+                        floating = true,
+                    ),
+                ),
+            )
+            return workspaces.copy(note = addTabs(workspaces.note), canvas = addTabs(workspaces.canvas))
+        }
+
         fun fromLegacy(
             noteLayout: ToolbarLayout,
             canvasLayout: ToolbarLayout,

@@ -137,6 +137,7 @@ fun Toolbar(
                 ToolbarItemView(
                     editor = editor,
                     entry = entry,
+                    floating = geometry?.floating ?: LocalToolbarLook.current.floating,
                     toolIcons = toolIcons,
                     configForTool = configForTool,
                     setConfigForTool = { configForTool = it },
@@ -175,6 +176,7 @@ fun Toolbar(
 private fun ToolbarItemView(
     editor: Editor,
     entry: com.xnotes.core.tools.ToolbarEntry,
+    floating: Boolean,
     toolIcons: Map<Tool, ImageVector>,
     configForTool: Tool?,
     setConfigForTool: (Tool?) -> Unit,
@@ -195,7 +197,7 @@ private fun ToolbarItemView(
         // Canvas-only items; a stored paged layout can never hold one, so nothing is drawn.
         ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP -> Unit
         ToolbarItem.SPACER -> ToolbarSpacer(entry)
-        ToolbarItem.DOCUMENT_TABS -> DocumentTabsToolbarItem()
+        ToolbarItem.DOCUMENT_TABS -> DocumentTabsToolbarItem(floating = floating)
 
         ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
         // A name has no room down a side rail.

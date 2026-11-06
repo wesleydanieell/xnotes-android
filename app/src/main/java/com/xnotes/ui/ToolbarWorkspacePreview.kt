@@ -252,10 +252,10 @@ private fun PreviewBar(
         ) {
             if (bar.layout.distribution == ToolbarDistribution.REGIONS && !compactRegions) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = true, compactRegions = compactRegions)
+                    PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = true, compactRegions = compactRegions, floating = floating)
                 }
             } else {
-                PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = true, compactRegions = compactRegions)
+                PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = true, compactRegions = compactRegions, floating = floating)
             }
         }
     } else {
@@ -272,10 +272,10 @@ private fun PreviewBar(
         ) {
             if (bar.layout.distribution == ToolbarDistribution.REGIONS && !compactRegions) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = false, compactRegions = compactRegions)
+                    PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = false, compactRegions = compactRegions, floating = floating)
                 }
             } else {
-                PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = false, compactRegions = compactRegions)
+                PreviewSections(bar.layout, metrics, colors, activeColorIndex, pageNumber, pageCount, zoomLabel, titleLabel, onSelectEntry, selectedEntry, vertical = false, compactRegions = compactRegions, floating = floating)
             }
         }
     }
@@ -295,6 +295,7 @@ private fun PreviewSections(
     selectedEntry: Pair<Int, Int>?,
     vertical: Boolean,
     compactRegions: Boolean,
+    floating: Boolean,
 ) {
     val palette = LocalPalette.current
     // Use the same controls, swatches, labels and separators as a live toolbar.
@@ -315,7 +316,7 @@ private fun PreviewSections(
                     PreviewTool(
                         entry, colors, activeColorIndex, pageNumber, pageCount,
                         zoomLabel, titleLabel,
-                        { onSelectEntry(sectionIndex, entryIndex) }, vertical,
+                        { onSelectEntry(sectionIndex, entryIndex) }, vertical, floating,
                     )
                 }
             }
@@ -334,6 +335,7 @@ private fun PreviewTool(
     titleLabel: String,
     onSelect: () -> Unit,
     vertical: Boolean,
+    floating: Boolean,
 ) {
     val item = entry.item
     val controls: @Composable () -> Unit = {
@@ -347,15 +349,29 @@ private fun PreviewTool(
                 onSelect = onSelect,
             )
             ToolbarItem.DOCUMENT_TABS -> {
+                val label = stringResource(R.string.toolbar_document_tabs)
                 if (vertical) {
-                    ToolbarIcon(XnotesIcons.view, stringResource(R.string.toolbar_document_tabs), onClick = onSelect)
+                    ToolbarIcon(XnotesIcons.view, label, onClick = onSelect)
+                } else if (floating) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ToolbarIcon(XnotesIcons.view, label, onClick = onSelect)
+                        Label(label)
+                        ToolbarIcon(XnotesIcons.more, label, onClick = onSelect)
+                    }
                 } else {
-                    Box(
-                        Modifier.width(320.dp).height(42.dp)
-                            .background(LocalPalette.current.panel.toComposeColor(), RoundedCornerShape(8.dp))
-                            .clickable(onClick = onSelect),
-                        contentAlignment = Alignment.Center,
-                    ) { Label(stringResource(R.string.toolbar_document_tabs)) }
+                    Row(
+                        Modifier.width(320.dp).height(42.dp).clickable(onClick = onSelect),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (name in listOf("Note 1", "Note 2")) {
+                            Box(
+                                Modifier.weight(1f)
+                                    .background(LocalPalette.current.panel.toComposeColor(), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) { Label(name) }
+                        }
+                    }
                 }
             }
             ToolbarItem.PAGE_NAV -> {
