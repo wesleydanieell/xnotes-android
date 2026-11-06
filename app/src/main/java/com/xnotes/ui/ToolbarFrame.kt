@@ -33,12 +33,15 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -46,11 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xnotes.R
 import com.xnotes.core.tools.ToolbarBar
 import com.xnotes.core.tools.ToolbarDistribution
 import com.xnotes.core.tools.ToolbarEntry
@@ -60,6 +65,7 @@ import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -157,6 +163,27 @@ internal class ToolbarTabExtension(
 )
 
 internal val LocalToolbarTabExtension = compositionLocalOf<ToolbarTabExtension?> { null }
+
+/** Reuse the live document tab strip as a movable toolbar element. */
+@Composable
+internal fun DocumentTabsToolbarItem() {
+    val tabs = LocalToolbarTabExtension.current
+    val label = stringResource(R.string.toolbar_document_tabs)
+    if (tabs == null) {
+        Text(label, color = LocalPalette.current.textDim.toComposeColor(),
+            modifier = Modifier.padding(horizontal = 12.dp))
+    } else if (!LocalBar.current.vertical) {
+        Box(Modifier.width(320.dp)) { tabs.content() }
+    } else {
+        val expanded = remember { mutableStateOf(false) }
+        Box {
+            ToolbarIcon(XnotesIcons.view, label, active = expanded.value) { expanded.value = true }
+            DropdownMenu(expanded = expanded.value, onDismissRequest = { expanded.value = false }) {
+                Box(Modifier.width(320.dp)) { tabs.content() }
+            }
+        }
+    }
+}
 internal val LocalGroupedToolbarSurface = compositionLocalOf { false }
 
 /** What a floating bar covers of the canvas, for overlays that must stay out from under it. */

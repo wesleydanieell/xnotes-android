@@ -39,6 +39,7 @@ enum class ToolbarItem(val id: String) {
     UNDO("undo"),
     REDO("redo"),
     PAGE_NAV("page_nav"),
+    DOCUMENT_TABS("document_tabs"),
     STYLES("styles"),
     MARGINS("margins"),
     VIEW("view"),
@@ -377,7 +378,7 @@ data class ToolbarLayout(
     fun withMissingItemsAppended(among: Set<ToolbarItem> = NOTE_ITEMS): ToolbarLayout {
         var layout = this
         for (item in ToolbarItem.entries) {
-            if (item !in among || item == ToolbarItem.SPACER) continue
+            if (item !in among || item == ToolbarItem.SPACER || item == ToolbarItem.DOCUMENT_TABS) continue
             if (layout.sections.any { s -> s.entries.any { it.item == item } }) continue
             layout = layout.insertMissing(item)
         }
@@ -386,7 +387,7 @@ data class ToolbarLayout(
 
     private fun insertMissing(item: ToolbarItem): ToolbarLayout {
         val anchor = INSERT_AFTER[item]
-        val entry = ToolbarEntry(item, visible = item != ToolbarItem.UNIFIED_PEN)
+        val entry = ToolbarEntry(item, visible = item != ToolbarItem.UNIFIED_PEN && item != ToolbarItem.DOCUMENT_TABS)
         if (anchor != null) {
             sections.forEachIndexed { si, sec ->
                 val i = sec.entries.indexOfFirst { it.item == anchor }
@@ -425,7 +426,7 @@ data class ToolbarLayout(
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE,
-            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
+            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO, ToolbarItem.DOCUMENT_TABS,
             ToolbarItem.STYLES, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
             ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
             ToolbarItem.SPACER,

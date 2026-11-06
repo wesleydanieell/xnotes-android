@@ -96,6 +96,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.xnotes.R
 import com.xnotes.canvas.StylusButtonLatch
 import com.xnotes.core.tools.ToolbarContext
+import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.ui.Editor
 import com.xnotes.ui.Toolbar
 import com.xnotes.ui.ToolbarAround
@@ -1041,12 +1042,19 @@ private fun EditorScreen(
     val tabsMode = editor.preferences.documentTabsMode
     val tabPlacement = com.xnotes.ui.tabBarPlacement(editor.toolbarLook)
     LaunchedEffect(tabsMode, tabPlacement) { tabsExpanded = tabsMode == "expanded" }
+    val tabsInToolbar = listOf(ToolbarContext.NOTE, ToolbarContext.CANVAS).any { context ->
+        editor.toolbarWorkspaces.forContext(context).bars.any { bar ->
+            bar.visible && bar.layout.visibleSections.any { section ->
+                section.visibleEntries.any { it.item == ToolbarItem.DOCUMENT_TABS }
+            }
+        }
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.ime.exclude(contentInsets))) },
         contentWindowInsets = contentInsets,
     ) { inner ->
         Column(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
-            if (tabPlacement == com.xnotes.ui.TabBarPlacement.DOCKED_TOP &&
+            if (!tabsInToolbar && tabPlacement == com.xnotes.ui.TabBarPlacement.DOCKED_TOP &&
                 noteTabs.tabs.isNotEmpty() && editor.openPanes.isNotEmpty()) {
                 NoteTabBar(
                     tabs = noteTabs,
@@ -1197,8 +1205,7 @@ private fun EditorScreen(
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
                 },
             )
-            val toolbarTabs = if (tabPlacement == com.xnotes.ui.TabBarPlacement.ATTACHED_TOP &&
-                noteTabs.tabs.isNotEmpty() && editor.openPanes.isNotEmpty()) {
+            val toolbarTabs = if (noteTabs.tabs.isNotEmpty() && editor.openPanes.isNotEmpty()) {
                 com.xnotes.ui.ToolbarTabExtension(
                     expanded = tabsExpanded,
                     onToggle = { tabsExpanded = !tabsExpanded },
@@ -1211,7 +1218,7 @@ private fun EditorScreen(
             androidx.compose.runtime.CompositionLocalProvider(com.xnotes.ui.LocalToolbarTabExtension provides toolbarTabs) {
                 SplitHost(editor, actions)
             }
-            if (tabPlacement == com.xnotes.ui.TabBarPlacement.FLOATING_SELECTOR &&
+            if (!tabsInToolbar && tabPlacement == com.xnotes.ui.TabBarPlacement.FLOATING_SELECTOR &&
                 noteTabs.tabs.isNotEmpty() && editor.openPanes.isNotEmpty()) {
                 com.xnotes.ui.FloatingDocumentTabs(
                     tabs = noteTabs,
@@ -1572,7 +1579,16 @@ private fun EditorPane(
     val focusRequester = remember { FocusRequester() }
     val focused = app.active === editor
     val sharedTabs = com.xnotes.ui.LocalToolbarTabExtension.current
-    val paneTabs = sharedTabs?.let {
+    val hasInlineTabs = listOf(ToolbarContext.NOTE, ToolbarContext.CANVAS).any { context ->
+        app.toolbarWorkspaces.forContext(context).bars.any { bar ->
+            bar.visible && bar.layout.visibleSections.any { section ->
+                section.visibleEntries.any { it.item == ToolbarItem.DOCUMENT_TABS }
+            }
+        }
+    }
+    val paneTabs = sharedTabs?.takeIf {
+        !hasInlineTabs && com.xnotes.ui.tabBarPlacement(app.toolbarLook) == com.xnotes.ui.TabBarPlacement.ATTACHED_TOP
+    }?.let {
         com.xnotes.ui.ToolbarTabExtension(
             expanded = it.expanded && focused,
             onToggle = it.onToggle,

@@ -346,6 +346,18 @@ private fun PreviewTool(
                 ink = colors.getOrNull(activeColorIndex)?.toComposeColor() ?: Color.Black,
                 onSelect = onSelect,
             )
+            ToolbarItem.DOCUMENT_TABS -> {
+                if (vertical) {
+                    ToolbarIcon(XnotesIcons.view, stringResource(R.string.toolbar_document_tabs), onClick = onSelect)
+                } else {
+                    Box(
+                        Modifier.width(320.dp).height(42.dp)
+                            .background(LocalPalette.current.panel.toComposeColor(), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onSelect),
+                        contentAlignment = Alignment.Center,
+                    ) { Label(stringResource(R.string.toolbar_document_tabs)) }
+                }
+            }
             ToolbarItem.PAGE_NAV -> {
                 ToolbarIcon(XnotesIcons.prev, stringResource(R.string.previous_page), onClick = onSelect)
                 PageCounter(pageNumber, pageCount, Modifier)

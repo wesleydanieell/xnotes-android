@@ -36,6 +36,7 @@
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="toolbar_page_nav">Page nav</string>
+    <string name="toolbar_document_tabs">Document tabs</string>
     <string name="toolbar_styles">Styles</string>
     <string name="toolbar_margins">Margins</string>
     <string name="toolbar_view">View</string>

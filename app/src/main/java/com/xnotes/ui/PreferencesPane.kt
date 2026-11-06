@@ -80,6 +80,7 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.ExplorerLayout
+import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ToolbarAnchor
 import com.xnotes.core.tools.ToolbarContext
 import com.xnotes.core.tools.ToolbarBar

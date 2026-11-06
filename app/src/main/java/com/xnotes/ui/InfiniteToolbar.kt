@@ -92,6 +92,7 @@ fun InfiniteToolbar(
             ToolbarSectionGrid(section) { entry ->
                 when (val item = entry.item) {
                     ToolbarItem.SPACER -> ToolbarSpacer(entry)
+                    ToolbarItem.DOCUMENT_TABS -> DocumentTabsToolbarItem()
                     ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
                     ToolbarItem.UNIFIED_PEN -> UnifiedPenLauncher(
                         host = editor,
