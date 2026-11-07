@@ -176,7 +176,9 @@ fun PreferencesPane(
     fun activeWorkspacePreset() = com.xnotes.settings.ToolbarWorkspacePreset(
         id = "current-export",
         name = "Workspace atual",
-        workspaces = editor.toolbarWorkspaces,
+        workspaces = editor.toolbarWorkspaces.copy(
+            canvas = editor.toolbarWorkspaces.canvas.withoutDocumentTabs(),
+        ),
         look = prefs.toolbarLook,
         colors = editor.toolbarColors,
         colorCount = editor.toolbarColorCount,
@@ -185,7 +187,8 @@ fun PreferencesPane(
     var selectedEntry by toolbarInteraction.selectedEntry
     fun editedContext(): ToolbarContext = if (canvasTab) ToolbarContext.CANVAS else ToolbarContext.NOTE
     fun editedWorkspace(): ToolbarWorkspace =
-        if (canvasTab) editor.toolbarWorkspaces.canvas else editor.toolbarWorkspaces.note
+        if (canvasTab) editor.toolbarWorkspaces.canvas.withoutDocumentTabs()
+        else editor.toolbarWorkspaces.note
     fun selectedBar(): ToolbarBar = editedWorkspace().bars.firstOrNull { it.id == selectedBarId }
         ?: editedWorkspace().bars.first()
     val layout = selectedBar().layout
@@ -860,7 +863,7 @@ fun PreferencesPane(
             val defaultEntrySize = resolvedBarMetrics(barSize, currentBar.geometry).button.value.toInt()
             val preview: @Composable () -> Unit = {
                 ToolbarWorkspacePreview(
-                    workspace = workspace.onlyItems(if (canvasTab) ToolbarLayout.CANVAS_ITEMS else ToolbarLayout.NOTE_ITEMS),
+                    workspace = editor.toolbarWorkspaces.forContext(editedContext()),
                     look = prefs.toolbarLook,
                     selectedId = currentBar.id,
                     selectedEntry = selectedEntry,
@@ -871,18 +874,22 @@ fun PreferencesPane(
                     zoomLabel = "${editor.zoomPercent}%",
                     titleLabel = editor.title,
                     onSelectBar = { id ->
+                        // The tabs bar is global: edit its source once in the XNote profile.
+                        if (canvasTab && id == "document-tabs") showTab(false)
                         showBar(id)
                         selectedEntry = null
                         toolbarPropertyTab = ToolbarPropertyTab.BARS
                     },
                     onSelectEntry = { id, section, index ->
+                        if (canvasTab && id == "document-tabs") showTab(false)
                         showBar(id)
                         selectedEntry = section to index
                         toolbarPropertyTab = ToolbarPropertyTab.ELEMENTS
                     },
                     onMoveBar = { id, anchor ->
                         editor.moveToolbarBar(
-                            if (canvasTab) com.xnotes.core.tools.ToolbarContext.CANVAS else com.xnotes.core.tools.ToolbarContext.NOTE,
+                            if (canvasTab && id != "document-tabs") com.xnotes.core.tools.ToolbarContext.CANVAS
+                            else com.xnotes.core.tools.ToolbarContext.NOTE,
                             id, anchor,
                         )
                     },
@@ -919,7 +926,8 @@ fun PreferencesPane(
                         ToolbarElementsEditor(
                             layout = layout,
                             currentLayout = { editedLayout() },
-                            availableItems = if (canvasTab) ToolbarLayout.CANVAS_ITEMS else ToolbarLayout.NOTE_ITEMS,
+                            availableItems = if (canvasTab) ToolbarLayout.CANVAS_ITEMS - ToolbarItem.DOCUMENT_TABS
+                                else ToolbarLayout.NOTE_ITEMS,
                             interaction = toolbarInteraction,
                             defaultEntrySize = defaultEntrySize,
                             colorCount = editor.toolbarColorCount,

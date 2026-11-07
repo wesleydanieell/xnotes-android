@@ -1205,6 +1205,12 @@ private fun EditorScreen(
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
                 },
             )
+            val tabConfiguration = LocalConfiguration.current
+            val splitHorizontal = editor.secondary?.noteOpen == true &&
+                tabConfiguration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val maxTabWidth = ((tabConfiguration.screenWidthDp / if (splitHorizontal) 2 else 1) - 120)
+                .coerceIn(160, 720)
+            val activeTabUri = noteTabs.selectedUri(editor.active.pane == com.xnotes.ui.Pane.SECONDARY)
             val toolbarTabs = if (noteTabs.tabs.isNotEmpty() && editor.openPanes.isNotEmpty()) {
                 com.xnotes.ui.ToolbarTabExtension(
                     expanded = tabsExpanded,
@@ -1213,6 +1219,11 @@ private fun EditorScreen(
                         NoteTabBar(noteTabs, noteTabs.selectedUri(editor.active.pane == com.xnotes.ui.Pane.SECONDARY),
                             onSelect = { uri -> activateTab(uri) }, onClose = ::closeTab, floatingSurface = true)
                     },
+                    tabs = noteTabs,
+                    activeUri = activeTabUri,
+                    onSelectTab = { uri -> activateTab(uri) },
+                    maxStripWidthDp = maxTabWidth,
+                    showToggle = !tabsInToolbar,
                 )
             } else null
             androidx.compose.runtime.CompositionLocalProvider(com.xnotes.ui.LocalToolbarTabExtension provides toolbarTabs) {
@@ -1578,6 +1589,8 @@ private fun EditorPane(
     val palette = LocalPalette.current
     val focusRequester = remember { FocusRequester() }
     val focused = app.active === editor
+    // Keep one global tabs bar on the first open pane; focusing another pane must not move it.
+    val hostsDocumentTabs = editor.pane != com.xnotes.ui.Pane.SECONDARY || !app.noteOpen
     val sharedTabs = com.xnotes.ui.LocalToolbarTabExtension.current
     val hasInlineTabs = listOf(ToolbarContext.NOTE, ToolbarContext.CANVAS).any { context ->
         app.toolbarWorkspaces.forContext(context).bars.any { bar ->
@@ -1586,15 +1599,31 @@ private fun EditorPane(
             }
         }
     }
-    val paneTabs = sharedTabs?.takeIf {
-        !hasInlineTabs && com.xnotes.ui.tabBarPlacement(app.toolbarLook) == com.xnotes.ui.TabBarPlacement.ATTACHED_TOP
-    }?.let {
-        com.xnotes.ui.ToolbarTabExtension(
-            expanded = it.expanded && focused,
-            onToggle = it.onToggle,
-            content = it.content,
-            showToggle = focused,
-        )
+    val paneTabs = sharedTabs?.let {
+        when {
+            hasInlineTabs -> com.xnotes.ui.ToolbarTabExtension(
+                expanded = it.expanded,
+                onToggle = it.onToggle,
+                content = it.content,
+                tabs = it.tabs,
+                activeUri = it.activeUri,
+                onSelectTab = it.onSelectTab,
+                maxStripWidthDp = it.maxStripWidthDp,
+                showToggle = false,
+            )
+            com.xnotes.ui.tabBarPlacement(app.toolbarLook) == com.xnotes.ui.TabBarPlacement.ATTACHED_TOP ->
+                com.xnotes.ui.ToolbarTabExtension(
+                    expanded = it.expanded && focused,
+                    onToggle = it.onToggle,
+                    content = it.content,
+                    tabs = it.tabs,
+                    activeUri = it.activeUri,
+                    onSelectTab = it.onSelectTab,
+                    maxStripWidthDp = it.maxStripWidthDp,
+                    showToggle = focused,
+                )
+            else -> null
+        }
     }
     SideEffect { editor.openInPane = { uri -> actions.onOpenFile(editor, uri) } }
     // This pane owns the keyboard while it is the focused one; (re)grab it as that changes.
@@ -1636,7 +1665,9 @@ private fun EditorPane(
             }
             if (editor.canvasOpen) {
                 val canvas = editor.infinite
-                val primary = app.toolbarWorkspaces.forContext(ToolbarContext.CANVAS).bars.firstOrNull()
+                val activeWorkspace = app.toolbarWorkspaces.forContext(ToolbarContext.CANVAS)
+                    .let { if (hostsDocumentTabs) it else it.withoutDocumentTabs() }
+                val primary = activeWorkspace.bars.firstOrNull()
                 val bareBar: @Composable () -> Unit = {
                     com.xnotes.ui.InfiniteToolbar(
                         canvas,
@@ -1647,6 +1678,7 @@ private fun EditorPane(
                         onInsertAudio = { actions.onInsertAudio(editor) },
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor) },
+                        layout = primary?.layout ?: app.canvasToolbarLayout,
                         geometry = primary?.geometry,
                     )
                 }
@@ -1654,11 +1686,10 @@ private fun EditorPane(
                     if (primary != null && !primary.geometry.floating) {
                         ToolbarDragSurface(
                             primary.id, primary.geometry.anchor, primary.geometry.movable,
-                            paneBounds, { id, anchor -> app.moveToolbarBar(ToolbarContext.CANVAS, id, anchor) },
+                            paneBounds, { id, anchor -> app.moveToolbarBar(if (id == "document-tabs") ToolbarContext.NOTE else ToolbarContext.CANVAS, id, anchor) },
                         ) { bareBar() }
                     } else bareBar()
                 }
-                val activeWorkspace = app.toolbarWorkspaces.forContext(ToolbarContext.CANVAS)
                 val secondaryBar: @Composable (com.xnotes.core.tools.ToolbarBar) -> Unit = { extraBar ->
                     com.xnotes.ui.InfiniteToolbar(
                         canvas,
@@ -1685,7 +1716,7 @@ private fun EditorPane(
                         floatingBar()
                         WorkspaceFloatingBars(
                             workspace = activeWorkspace,
-                            onMoveBar = { id, anchor -> app.moveToolbarBar(ToolbarContext.CANVAS, id, anchor) },
+                            onMoveBar = { id, anchor -> app.moveToolbarBar(if (id == "document-tabs") ToolbarContext.NOTE else ToolbarContext.CANVAS, id, anchor) },
                             primaryContent = { bar() },
                             content = secondaryBar,
                             colorCount = editor.toolbarColorCount,
@@ -1703,7 +1734,9 @@ private fun EditorPane(
                     }
                 }
             } else {
-                val primary = app.toolbarWorkspaces.forContext(ToolbarContext.NOTE).bars.firstOrNull()
+                val activeWorkspace = app.toolbarWorkspaces.forContext(ToolbarContext.NOTE)
+                    .let { if (hostsDocumentTabs) it else it.withoutDocumentTabs() }
+                val primary = activeWorkspace.bars.firstOrNull()
                 val bareBar: @Composable () -> Unit = {
                     Box(Modifier.endsPageSelection(editor)) { Toolbar(
                         editor,
@@ -1717,6 +1750,8 @@ private fun EditorPane(
                         onInsertAudio = { actions.onInsertAudio(editor) },
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor) },
+                        layout = primary?.layout ?: editor.toolbarLayout,
+                        geometry = primary?.geometry,
                     ) }
                 }
                 val bar: @Composable () -> Unit = {
@@ -1727,7 +1762,6 @@ private fun EditorPane(
                         ) { bareBar() }
                     } else bareBar()
                 }
-                val activeWorkspace = app.toolbarWorkspaces.forContext(ToolbarContext.NOTE)
                 val secondaryBar: @Composable (com.xnotes.core.tools.ToolbarBar) -> Unit = { extraBar ->
                     Toolbar(
                         editor,

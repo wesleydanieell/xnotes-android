@@ -119,6 +119,17 @@ data class ToolbarWorkspace(val bars: List<ToolbarBar>) {
         },
     )
 
+    /** Remove tabs from the second pane while keeping its ordinary toolbar elements. */
+    fun withoutDocumentTabs(): ToolbarWorkspace = copy(bars = bars.mapNotNull { bar ->
+        val sections = bar.layout.sections.map { section ->
+            section.copy(entries = section.entries.filterNot {
+                it.item == ToolbarItem.DOCUMENT_TABS
+            })
+        }
+        if (bar.id == "document-tabs" && sections.all { it.entries.isEmpty() }) null
+        else bar.copy(layout = bar.layout.copy(sections = sections))
+    })
+
     companion object {
         fun fromLegacy(id: String, name: String, layout: ToolbarLayout): ToolbarWorkspace =
             ToolbarWorkspace(listOf(ToolbarBar(id = id, name = name, layout = layout)))
@@ -146,11 +157,27 @@ data class ToolbarWorkspaces(
         ToolbarContext.CANVAS -> copy(canvas = transform(canvas))
     }
 
+    /** Document tabs belong to the window, not independently to XNote and XCanvas. */
     fun forContext(context: ToolbarContext): ToolbarWorkspace = when (context) {
-        ToolbarContext.NOTE ->
-            note.onlyItems(ToolbarLayout.NOTE_ITEMS)
-        ToolbarContext.CANVAS ->
-            (if (shared) note else canvas).onlyItems(ToolbarLayout.CANVAS_ITEMS)
+        ToolbarContext.NOTE -> note.onlyItems(ToolbarLayout.NOTE_ITEMS)
+        ToolbarContext.CANVAS -> {
+            val base = (if (shared) note else canvas).onlyItems(ToolbarLayout.CANVAS_ITEMS)
+            val withoutLocalTabs = base.withoutDocumentTabs()
+            val source = note.bars.firstOrNull { bar ->
+                bar.visible && bar.layout.visibleSections.any { section ->
+                    section.visibleEntries.any { it.item == ToolbarItem.DOCUMENT_TABS }
+                }
+            }
+            if (source == null) withoutLocalTabs
+            else withoutLocalTabs.addBar(ToolbarBar(
+                id = "document-tabs",
+                name = source.name,
+                layout = ToolbarLayout(listOf(
+                    ToolbarSection(listOf(ToolbarEntry(ToolbarItem.DOCUMENT_TABS))),
+                )),
+                geometry = source.geometry,
+            ))
+        }
     }
 
     /** Import one preset profile without replacing the other. Unshare first so the
@@ -181,7 +208,7 @@ data class ToolbarWorkspaces(
                     ),
                 ))
             }
-            return workspaces.copy(note = addTabs(workspaces.note), canvas = addTabs(workspaces.canvas))
+            return workspaces.copy(note = addTabs(workspaces.note))
         }
 
         fun fromLegacy(

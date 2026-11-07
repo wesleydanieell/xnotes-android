@@ -355,7 +355,7 @@ private fun PreviewTool(
                 } else if (floating) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ToolbarIcon(XnotesIcons.view, label, onClick = onSelect)
-                        Label(label)
+                        Label("Note 1")
                         ToolbarIcon(XnotesIcons.more, label, onClick = onSelect)
                     }
                 } else {

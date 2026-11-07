@@ -241,7 +241,8 @@ class ToolbarWorkspaceJsonTest {
         val imported = Settings.fromJson(oldJson)
         val upgraded = imported.effectiveToolbarWorkspaces()
         assertEquals(2, upgraded.note.bars.size)
-        assertEquals(2, upgraded.canvas.bars.size)
+        assertEquals(1, upgraded.canvas.bars.size)
+        assertEquals(2, upgraded.forContext(ToolbarContext.CANVAS).bars.size)
         assertEquals(original.note.bars.first(), upgraded.note.bars.first())
         assertEquals(original.canvas.bars.first(), upgraded.canvas.bars.first())
 
@@ -257,19 +258,34 @@ class ToolbarWorkspaceJsonTest {
         assertTrue(restored.documentTabsWorkspaceInitialized)
     }
 
-    @Test fun factoryWorkspacesShowTabsAsIndependentFloatingBars() {
+    @Test fun factoryWorkspacesShareOneFloatingTabBarAcrossContexts() {
         val defaults = Settings().effectiveToolbarWorkspaces()
-        for (workspace in listOf(defaults.note, defaults.canvas)) {
-            assertEquals(2, workspace.bars.size)
-            val tabs = workspace.bars.last()
-            assertEquals("document-tabs", tabs.id)
-            assertTrue(tabs.geometry.floating)
-            assertEquals(ToolbarItem.DOCUMENT_TABS,
-                tabs.layout.sections.single().entries.single().item)
-        }
+        assertEquals(2, defaults.note.bars.size)
+        assertEquals(1, defaults.canvas.bars.size)
+        val tabs = defaults.note.bars.last()
+        assertEquals("document-tabs", tabs.id)
+        assertTrue(tabs.geometry.floating)
+        assertEquals(ToolbarItem.DOCUMENT_TABS,
+            tabs.layout.sections.single().entries.single().item)
+        assertEquals(tabs.geometry, defaults.forContext(ToolbarContext.CANVAS).bars.last().geometry)
+        assertEquals(1, defaults.forContext(ToolbarContext.CANVAS).withoutDocumentTabs().bars.size)
         val customized = Settings(toolbarLayout = ToolbarLayout.DEFAULT.moveSection(0, 2))
             .effectiveToolbarWorkspaces()
         assertEquals(1, customized.note.bars.size)
+    }
+
+    @Test fun oldCanvasTabBarCannotOverrideTheSharedTabsPlacement() {
+        val initial = Settings().effectiveToolbarWorkspaces()
+        val original = initial.note.bars.last()
+        val moved = original.copy(geometry = original.geometry.copy(anchor = ToolbarAnchor.CENTER_LEFT))
+        val canvasCopy = original.copy(geometry = original.geometry.copy(anchor = ToolbarAnchor.BOTTOM_RIGHT))
+        val mixed = initial.copy(
+            note = initial.note.replaceBar(moved),
+            canvas = initial.canvas.addBar(canvasCopy),
+        )
+        val renderedCanvas = mixed.forContext(ToolbarContext.CANVAS)
+        assertEquals(2, renderedCanvas.bars.size)
+        assertEquals(ToolbarAnchor.CENTER_LEFT, renderedCanvas.bars.last().geometry.anchor)
     }
 
     @Test fun unsupportedSchemaFallsBackToLegacySettingsSafely() {

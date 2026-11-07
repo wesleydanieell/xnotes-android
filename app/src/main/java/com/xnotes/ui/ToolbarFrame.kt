@@ -1,6 +1,7 @@
 package com.xnotes.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -62,6 +65,7 @@ import com.xnotes.core.tools.ToolbarEntry
 import com.xnotes.core.tools.ToolbarWorkspace
 import com.xnotes.core.tools.ToolbarGeometry
 import com.xnotes.core.tools.ToolbarLayout
+import com.xnotes.core.workspace.NoteTabs
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
@@ -159,6 +163,10 @@ internal class ToolbarTabExtension(
     val expanded: Boolean,
     val onToggle: () -> Unit,
     val content: @Composable () -> Unit,
+    val tabs: NoteTabs,
+    val activeUri: String?,
+    val onSelectTab: (String) -> Unit,
+    val maxStripWidthDp: Int,
     val showToggle: Boolean = true,
 )
 
@@ -172,28 +180,64 @@ internal fun DocumentTabsToolbarItem(floating: Boolean) {
     if (tabs == null) {
         Text(label, color = LocalPalette.current.textDim.toComposeColor(),
             modifier = Modifier.padding(horizontal = 12.dp))
-    } else if (LocalBar.current.vertical) {
-        val expanded = remember { mutableStateOf(false) }
-        Box {
-            ToolbarIcon(XnotesIcons.view, label, active = expanded.value) { expanded.value = true }
-            DropdownMenu(expanded = expanded.value, onDismissRequest = { expanded.value = false }) {
-                Box(Modifier.width(320.dp)) { tabs.content() }
+        return
+    }
+    val menuOpen = remember { mutableStateOf(false) }
+    @Composable fun AllDocumentsMenu() {
+        DropdownMenu(expanded = menuOpen.value, onDismissRequest = { menuOpen.value = false }) {
+            tabs.tabs.tabs.forEach { tab ->
+                DropdownMenuItem(
+                    text = { Text(tab.title, maxLines = 1) },
+                    onClick = {
+                        menuOpen.value = false
+                        tabs.onSelectTab(tab.uri)
+                    },
+                )
             }
         }
-    } else if (floating) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (tabs.expanded) {
-                Box(Modifier.width(280.dp)) { tabs.content() }
-                ToolbarIcon(Icons.Filled.KeyboardArrowUp, label) { tabs.onToggle() }
-            } else {
-                ToolbarIcon(XnotesIcons.view, label) { tabs.onToggle() }
-                Text(label, color = LocalPalette.current.text.toComposeColor(),
-                    modifier = Modifier.padding(end = 8.dp))
-                ToolbarIcon(Icons.Filled.KeyboardArrowDown, label) { tabs.onToggle() }
-            }
+    }
+    if (LocalBar.current.vertical) {
+        Box {
+            ToolbarIcon(XnotesIcons.view, label, active = menuOpen.value) { menuOpen.value = true }
+            AllDocumentsMenu()
         }
     } else {
-        Box(Modifier.width(320.dp)) { tabs.content() }
+        Row(Modifier.animateContentSize(animationSpec = tween(220)),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (floating) {
+                ToolbarIcon(XnotesIcons.view, label) { tabs.onToggle() }
+                val selected = tabs.tabs.tabs.firstOrNull { it.uri == tabs.activeUri }
+                Text(
+                    selected?.title?.replace(Regex("(?i)\\.(xnote|xcanvas)$"), "") ?: label,
+                    color = LocalPalette.current.text.toComposeColor(),
+                    maxLines = 1,
+                    modifier = Modifier.widthIn(max = 140.dp).padding(end = 6.dp),
+                )
+                if (tabs.tabs.tabs.size > 1) {
+                    Text("${tabs.tabs.tabs.size}", color = LocalPalette.current.textDim.toComposeColor())
+                }
+                Box {
+                    ToolbarIcon(
+                        if (tabs.expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        label,
+                    ) { tabs.onToggle() }
+                    // Expand over the canvas instead of resizing the floating bar into other bars.
+                    DropdownMenu(
+                        expanded = tabs.expanded,
+                        onDismissRequest = tabs.onToggle,
+                        modifier = Modifier.width(tabs.maxStripWidthDp.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth()) { tabs.content() }
+                    }
+                }
+            } else {
+                Box(Modifier.width(tabs.maxStripWidthDp.dp)) { tabs.content() }
+            }
+            Box {
+                ToolbarIcon(XnotesIcons.more, label) { menuOpen.value = true }
+                AllDocumentsMenu()
+            }
+        }
     }
 }
 internal val LocalGroupedToolbarSurface = compositionLocalOf { false }
@@ -299,7 +343,7 @@ internal fun ColumnScope.ToolbarAround(
         BoxWithConstraints(rest) {
             val availableTabWidth = (maxWidth - FLOAT_MARGIN * 2).coerceAtLeast(120.dp)
             content {
-                if (position == ToolbarPosition.TOP && tabExtension != null) {
+                if (position == ToolbarPosition.TOP && tabExtension?.showToggle == true) {
                     val shape = MaterialTheme.shapes.extraLarge
                     val palette = LocalPalette.current
                     Box(Modifier.align(edge).padding(FLOAT_MARGIN)) {
@@ -344,9 +388,16 @@ internal fun ToolbarFrame(
     content: @Composable () -> Unit,
 ) {
     val look = LocalToolbarLook.current
-    val bar = resolvedBarMetrics(look.size, geometry).copy(vertical = look.position.vertical)
+    val floating = geometry?.floating ?: look.floating
+    val vertical = when (geometry?.anchor) {
+        com.xnotes.core.tools.ToolbarAnchor.CENTER_LEFT,
+        com.xnotes.core.tools.ToolbarAnchor.CENTER_RIGHT -> true
+        null -> look.position.vertical
+        else -> false
+    }
+    val bar = resolvedBarMetrics(look.size, geometry).copy(vertical = vertical)
     val depth = toolbarDepth(bar, layout)
-    val compactRegions = toolbarCompactRegions(layout, look.floating,
+    val compactRegions = toolbarCompactRegions(layout, floating,
         if (bar.vertical) geometry?.heightDp else geometry?.widthDp)
     val glide = remember { ToolGlide() }
     val palette = LocalPalette.current
@@ -356,7 +407,7 @@ internal fun ToolbarFrame(
     // The grouped floating host paints a single shared surface around tabs and tools.
     val surface = if (groupedSurface) {
         Modifier
-    } else if (!look.floating) {
+    } else if (!floating) {
         Modifier.background(palette.panel.toComposeColor())
     } else {
         Modifier
@@ -368,13 +419,13 @@ internal fun ToolbarFrame(
     val stretch = when {
         bar.vertical -> when {
             geometry?.heightDp != null -> Modifier.height(geometry.heightDp.dp)
-            look.floating && layout.distribution == ToolbarDistribution.REGIONS && geometry?.floating == true -> Modifier.fillMaxHeight()
-            look.floating -> Modifier
+            floating && layout.distribution == ToolbarDistribution.REGIONS -> Modifier.fillMaxHeight()
+            floating -> Modifier
             else -> Modifier.fillMaxHeight()
         }
         geometry?.widthDp != null -> Modifier.width(geometry.widthDp.dp)
-        look.floating && layout.distribution == ToolbarDistribution.REGIONS && geometry?.floating == true -> Modifier.fillMaxWidth()
-        look.floating -> Modifier
+        floating && layout.distribution == ToolbarDistribution.REGIONS -> Modifier.fillMaxWidth()
+        floating -> Modifier
         else -> Modifier.fillMaxWidth()
     }
     // Material places a menu below its anchor; shifting it one bar across and one button up puts it
@@ -396,7 +447,7 @@ internal fun ToolbarFrame(
             ) {
                 Column(
                     Modifier
-                        .weight(1f, fill = !look.floating || (layout.distribution == ToolbarDistribution.REGIONS && !compactRegions))
+                        .weight(1f, fill = !floating || (layout.distribution == ToolbarDistribution.REGIONS && !compactRegions))
                         .then(if (layout.distribution == ToolbarDistribution.CONTINUOUS || compactRegions)
                             Modifier.verticalScroll(rememberScrollState()) else Modifier)
                         .padding(vertical = bar.padding)
@@ -412,7 +463,7 @@ internal fun ToolbarFrame(
             ) {
                 Row(
                     Modifier
-                        .weight(1f, fill = !look.floating || (layout.distribution == ToolbarDistribution.REGIONS && !compactRegions))
+                        .weight(1f, fill = !floating || (layout.distribution == ToolbarDistribution.REGIONS && !compactRegions))
                         .then(if (layout.distribution == ToolbarDistribution.CONTINUOUS || compactRegions)
                             Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                         .padding(horizontal = bar.padding)
