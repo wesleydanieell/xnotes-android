@@ -122,6 +122,8 @@ class InfiniteInteraction(
     private val isEditingText: () -> Boolean = { false },
     /** End that edit, keeping what was typed. */
     private val onCommitText: () -> Unit = {},
+    /** A tap with the text-box tool creates a new editable canvas text item. */
+    private val onCreateText: (Pt) -> Unit = {},
     /** A pan that ended as a tap, at this content point, which an audio pill there may take. */
     private val onAudioTap: (Pt) -> Boolean = { false },
     /** Peel this tape back, or cover it again: a look, never an edit. */
@@ -472,7 +474,7 @@ class InfiniteInteraction(
         // A press off an open label: a finger's tap ends the edit and its drag scrolls with it kept
         // open, as on a note; anything else ends it and goes on as usual.
         if (isEditingText()) {
-            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && tool != Tool.TEXT_BOX) {
                 drawingPointerId = e.getPointerId(0)
                 drawingIsStylus = false
                 panMayCommit = true
@@ -492,6 +494,12 @@ class InfiniteInteraction(
         val toolType = e.getToolType(0)
         val buttonHeld = stylusButtons.heldFor(e)
         val at = viewport.viewportToContent(Pt(vx, vy))
+        if (tool == Tool.TEXT_BOX && toolType != MotionEvent.TOOL_TYPE_ERASER && !buttonHeld) {
+            tapCandidate = false
+            mode = CanvasPointerMode.IDLE
+            onCreateText(at)
+            return
+        }
         val drawing = (tool.isStroke || tool == Tool.SHAPE || tool == Tool.TAPE) && toolType != MotionEvent.TOOL_TYPE_FINGER
         // Taken before a draft is finished below, since that selects its polygon.
         val selected = hasSelection()

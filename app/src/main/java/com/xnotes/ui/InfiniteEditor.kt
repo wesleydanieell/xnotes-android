@@ -142,8 +142,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         hasPasteContent = { hasClipboardItems || clipboardHasImage },
         onToolChanged = { adoptTool(it) },
         onDoubleTap = { vp, toolType, selectedBefore -> onDoubleTap(vp, toolType, selectedBefore) },
-        isEditingText = { editingLabel != null },
+        isEditingText = { editingLabel != null || editingTextItem != null },
         onCommitText = { commitText() },
+        onCreateText = { createTextItem(it) },
         onAudioTap = { tapAudio(it) },
         onPeelTape = { peelTape(it) },
         onUserMovedView = { AudioPlayback.userMoved(this) },
@@ -891,6 +892,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     private var editingLabel: Labelled? = null
     private var labelBefore: ShapeLabel? = null
     private var editingTextItem: TextItem? = null
+    private var newEditingTextItem: TextItem? = null
     private var textItemBefore: String? = null
     private var textStyleBefore: TextStyle? = null
 
@@ -923,6 +925,18 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
      * Open the overlay on [shape]'s label, giving it one in the text box defaults if it has none.
      * The shape is meshed without its words while the field shows them.
      */
+    /** Start an editable text box at the point tapped with the canvas text tool. */
+    private fun createTextItem(at: Pt) {
+        commitText()
+        val item = TextItem(
+            at, TextItem.DEFAULT_WIDTH, 0.0, "", inkColor,
+            textPointSize, textFace, textMeasurer,
+        )
+        document.add(item)
+        newEditingTextItem = item
+        startTextItemEdit(item)
+    }
+
     private fun startTextItemEdit(item: TextItem) {
         commitText()
         interaction.clearSelection()
@@ -1012,11 +1026,24 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             textStyleBefore = null
             editingField = null
             textBar = null
-            document.itemChanged(item)
-            if (commands.isNotEmpty()) {
-                history.push(OnCanvas(document, CompositeCommand(commands), listOf(item)))
-                markDirty()
-                refresh()
+            val isNew = newEditingTextItem === item
+            if (isNew) {
+                newEditingTextItem = null
+                if (item.text.isBlank()) {
+                    document.remove(item)
+                } else {
+                    document.itemChanged(item)
+                    history.push(AddCanvasItem(document, item))
+                    markDirty()
+                    refresh()
+                }
+            } else {
+                document.itemChanged(item)
+                if (commands.isNotEmpty()) {
+                    history.push(OnCanvas(document, CompositeCommand(commands), listOf(item)))
+                    markDirty()
+                    refresh()
+                }
             }
             view.publish()
             return
